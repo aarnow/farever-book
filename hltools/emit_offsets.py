@@ -112,6 +112,12 @@ def hook_layout(code):
                 if t.name and t.name.startswith("hxbit.ObjProxy_")
                 and {"job", "level", "learnedCrafts"}
                 <= set(code.field_offsets(t.index))), {})
+    # an activity's state (Progress.activities' proxy, its name hashed):
+    # found by its fields, done once among them
+    actproxy = next((code.field_offsets(t.index) for t in code.types
+                     if t.name and t.name.startswith("hxbit.ObjProxy_")
+                     and {"completedOnce", "highestDifficultyCompleted", "lastCompletion"}
+                     <= set(code.field_offsets(t.index))), {})
     gear = offs("st.item.Gear")
     weapon_ = offs("st.item.Weapon")
     skill = offs("st.skill.Skill")
@@ -447,6 +453,8 @@ def hook_layout(code):
         # Progress.elements' value; a never-completed element has no entry
         # (measured 2026-09-28)
         "ElementProxy": {"completed": eproxy["completed"][0]},
+        "ActivityProxy": ({"completedOnce": actproxy["completedOnce"][0],
+                           "lastCompletion": actproxy["lastCompletion"][0]} if actproxy else None),
         # the client holds every hero's equipment, talents and skills
         "HeroDetail": {k: hero[k][0] for k in
                        ("skills", "specialization", "weaponSkills")},

@@ -90,6 +90,32 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
+# Its Windows version resource (Properties > Details: publisher, product,
+# description, version): an executable without one looks more like malware
+# to the antivirus' automatic classifiers (Defender's "!ml" detections).
+import re  # noqa: E402
+from PyInstaller.utils.win32.versioninfo import (  # noqa: E402
+    FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo,
+    VarStruct, VSVersionInfo)
+_ver = re.search(r'(?m)^VERSION\s*=\s*"([^"]+)"',
+                 (ROOT / "meter" / "common.py").read_text(encoding="utf-8")).group(1)
+_nums = tuple((list(int(x) for x in _ver.split(".") if x.isdigit()) + [0, 0, 0, 0])[:4])
+_version_info = VSVersionInfo(
+    ffi=FixedFileInfo(filevers=_nums, prodvers=_nums),
+    kids=[StringFileInfo([StringTable("040904B0", [
+        StringStruct("CompanyName", "Farever Book"),
+        StringStruct("FileDescription", "Farever Book, a companion app for Farever"),
+        StringStruct("FileVersion", _ver),
+        StringStruct("InternalName", "FareverBook"),
+        StringStruct("LegalCopyright", "Farever Book contributors. A fan project, not affiliated with Shiro Games."),
+        StringStruct("OriginalFilename", "FareverBook.exe"),
+        StringStruct("ProductName", "Farever Book"),
+        StringStruct("ProductVersion", _ver)])]),
+          VarFileInfo([VarStruct("Translation", [0x0409, 1200])])])
+(ROOT / "build").mkdir(exist_ok=True)
+_version_file = ROOT / "build" / "version_info.txt"
+_version_file.write_text(str(_version_info), encoding="utf-8")
+
 exe = EXE(
     pyz,
     a.scripts,
@@ -101,6 +127,7 @@ exe = EXE(
     upx=False,          # UPX-packed binaries are a reliable antivirus trigger,
     console=False,      # and this one already injects into a game process
     icon=str(ROOT / "assets" / "fareverbook.ico"),
+    version=str(_version_file),
 )
 
 coll = COLLECT(

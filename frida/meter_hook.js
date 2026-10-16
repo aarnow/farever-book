@@ -1502,11 +1502,14 @@ function refreshActivities() {
             if (!v || v.isNull()) { out[id] = null; continue; }
             const t = typeName(v);
             types[t] = (types[t] || 0) + 1;
-            // done only with a completion time (as the elements'): any
-            // other kind of value told to the log, never taken as done
+            // done once (the game's completedOnce): its last completion's
+            // time, else 0; not done: null
             let val = null;
-            if (t === "hxbit.ObjProxy_Ocompleted_Float") {
-                try { val = v.add(OFF.ElementProxy ? OFF.ElementProxy.completed : 24).readDouble(); } catch (e) {}
+            const A = OFF.ActivityProxy;
+            if (A && t.indexOf("hxbit.ObjProxy_") === 0) {
+                try {
+                    if (v.add(A.completedOnce).readU8()) val = Math.max(0, v.add(A.lastCompletion).readDouble() || 0);
+                } catch (e) {}
             }
             out[id] = val;
         }
