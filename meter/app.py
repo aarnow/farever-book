@@ -4851,9 +4851,20 @@ class App:
                      "_ally_level_dx": 0, "_ally_level_dy": 0, "_ally_class": "none",
                      "_ally_class_scale": 100, "_ally_class_dx": 0, "_ally_class_dy": 0}
 
+    # the Interface tab as the game has it (in every quick setup too; the
+    # Escape menu's button left out: the way to this panel)
+    INTERFACE_DEFAULTS = {"_me_bar": False, "_me_w": 0, "_me_h": 0, "_me_dx": 0, "_me_dy": 0,
+                          "_fx_dx": 0, "_fx_dy": 0, "_me_text": "none", "_me_color": "",
+                          "_me_color_end": "", "_me_lag": "", "_me_bg": "",
+                          "_skillbar_min": False, "_skillbar_alpha": 55, "_skillbar_radius": 10,
+                          "_chat_on": False, "_chat_color": "#0C0C10", "_chat_alpha": 62,
+                          "_chat_radius": 8, "_group_hide": False, "_menubar_hide": False,
+                          "_invite_center": False, "_invite_min": False}
+
     def _quick_all(self):
         """Every quick setup by name (ready-made, then imported), whole."""
-        out = {n: dict(self.BOSS_DEFAULTS, **v) for n, v in self.QUICK_PRESETS.items()}
+        out = {n: dict(self.BOSS_DEFAULTS, **self.INTERFACE_DEFAULTS, **v)
+               for n, v in self.QUICK_PRESETS.items()}
         out.update(self._quick_custom)
         return out
 
@@ -4880,6 +4891,13 @@ class App:
         "_level_dx": (-60, 60), "_level_dy": (-60, 60), "_boss_extra": (0, 16),
         "_boss_level_scale": (50, 250), "_boss_level_dx": (-80, 80), "_boss_level_dy": (-80, 80),
         "_foe_width": (-60, 200), "_foe_text_scale": (50, 250), "_boss_text_scale": (50, 250),
+        # the Interface tab
+        "_me_bar": "bool", "_me_text": "text", "_skillbar_min": "bool", "_chat_on": "bool",
+        "_group_hide": "bool", "_menubar_hide": "bool", "_invite_center": "bool",
+        "_invite_min": "bool",
+        "_me_w": (0, 900), "_me_h": (0, 60), "_me_dx": (-600, 600), "_me_dy": (-400, 400),
+        "_fx_dx": (-400, 400), "_fx_dy": (-400, 400), "_skillbar_alpha": (0, 100),
+        "_skillbar_radius": (0, 30), "_chat_alpha": (0, 100), "_chat_radius": (0, 30),
     }
 
     def _quick_clean(self, vals):
@@ -4887,7 +4905,7 @@ class App:
         Default's for what is missing), or None if any is wrong."""
         if not isinstance(vals, dict):
             return None
-        out = dict(self.BOSS_DEFAULTS, **self.QUICK_PRESETS["Default"])
+        out = dict(self.BOSS_DEFAULTS, **self.INTERFACE_DEFAULTS, **self.QUICK_PRESETS["Default"])
         for k, v in vals.items():
             a = "_" + str(k)
             if a not in out:
