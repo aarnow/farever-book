@@ -42,6 +42,9 @@ WizardStyle=modern
 ; The app must be stopped from its tray icon to detach its hook cleanly: the
 ; Restart Manager would force-kill it. [Code] asks instead.
 CloseApplications=no
+; its log always written, in %TEMP% ("Setup Log <date> #NNN.txt"): what an
+; install that failed did, a player can send it
+SetupLogging=yes
 
 [Languages]
 ; English first: the default when Windows is in neither language
@@ -61,6 +64,8 @@ english.StillOpen=Farever Book is still open.%n%nRight-click its icon in the not
 french.StillOpen=Farever Book est encore ouvert.%n%nFais un clic droit sur son icône dans la zone de notification (près de l'horloge, clique sur la flèche ^ si tu ne la vois pas) et choisis « Arrêter le compteur ».%n%nL'arrêter ainsi le détache proprement de Farever. Clique ensuite sur Réessayer pour continuer %1.
 english.StillBusy=Farever Book is still closing (its files are in use). Wait a few seconds, check that no FareverBook.exe is left in the Task Manager, then run the installation again.
 french.StillBusy=Farever Book est encore en train de se fermer (ses fichiers sont utilisés). Patiente quelques secondes, vérifie qu'aucun FareverBook.exe ne reste dans le Gestionnaire des tâches, puis relance l'installation.
+english.NoRights=Farever Book's folder can't be written to (Windows error %1):%n%n%2%n%nAn antivirus may protect it (Controlled folder access in Windows Security, say), or it was installed with administrator rights. Allow Farever Book in the antivirus, or uninstall Farever Book then install it again.
+french.NoRights=Le dossier de Farever Book ne peut pas être modifié (erreur Windows %1) :%n%n%2%n%nUn antivirus le protège peut-être (Accès contrôlé aux dossiers dans Sécurité Windows, par exemple), ou il a été installé avec les droits administrateur. Autorise Farever Book dans l'antivirus, ou désinstalle Farever Book puis réinstalle-le.
 english.TheInstall=the installation
 french.TheInstall=l'installation
 english.TheUninstall=the uninstallation
@@ -200,17 +205,24 @@ function CreateFileW(Name: String; Access, Share: Cardinal; Security: Cardinal;
   external 'CreateFileW@kernel32.dll stdcall';
 function CloseHandle(Handle: Integer): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
+function GetLastError(): Cardinal;
+  external 'GetLastError@kernel32.dll stdcall';
 
-function FileInUse(const Path: String): Boolean;
+const
+  ERROR_SHARING_VIOLATION = 32;
+
+{ Opened for writing alone: 0 when it can be (or is not there), else
+  Windows' error (32: still open by a process; 5: no right to write it). }
+function WriteError(const Path: String): Cardinal;
 var
   H: Integer;
 begin
-  Result := False;
+  Result := 0;
   if not FileExists(Path) then
     Exit;
   H := CreateFileW(Path, GENERIC_WRITE, 0, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
   if H = INVALID_HANDLE_VALUE then
-    Result := True
+    Result := GetLastError()
   else
     CloseHandle(H);
 end;
@@ -220,16 +232,32 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Exe: String;
   i: Integer;
+  Err: Cardinal;
 begin
   Result := '';
   Exe := AddBackslash(ExpandConstant('{app}')) + '{#AppExe}';
+  Log('Install folder: ' + ExpandConstant('{app}'));
   for i := 1 to 120 do
   begin
-    if not FileInUse(Exe) then
+    Err := WriteError(Exe);
+    if Err = 0 then
+    begin
+      Log('Executable free to replace: ' + Exe);
       Exit;
+    end;
+    if (i = 1) or (i mod 8 = 0) then
+      Log(Format('Executable not writable (Windows error %d): %s', [Err, Exe]));
+    { no right to write it: waiting won't help }
+    if Err <> ERROR_SHARING_VIOLATION then
+    begin
+      Result := FmtMessage(CustomMessage('NoRights'), [IntToStr(Err), ExpandConstant('{app}')]);
+      Log(Result);
+      Exit;
+    end;
     Sleep(250);
   end;
   Result := CustomMessage('StillBusy');
+  Log(Result);
 end;
 
 function InitializeSetup(): Boolean;

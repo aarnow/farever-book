@@ -27,7 +27,9 @@ cleanly; force-killing the process skips that.
 """
 from __future__ import annotations
 
+import os
 import sys
+import threading
 from pathlib import Path
 
 from common import (
@@ -72,6 +74,21 @@ def main():
         release_instance_lock()
 
 
+SHUTDOWN_DEADLINE_SECS = 30.0
+
+
+def _force_exit(why=None):
+    """The process ended now, whatever thread is left (its log flushed)."""
+    if why:
+        print(f"[meter] {why}: exiting now.", file=sys.stderr)
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.flush()
+        except Exception:
+            pass
+    os._exit(0)
+
+
 def _run(tray, session, ui_state, world, rift_rec, heal_sizer):
     """The interface first, the game whenever it turns up."""
     link = GameLink(session, ui_state, world, rift_rec, heal_sizer)
@@ -86,6 +103,14 @@ def _run(tray, session, ui_state, world, rift_rec, heal_sizer):
         app.run()
     finally:
         _APP["ref"] = None
+        # A deadline for the whole shutdown: a thread that never ends (a
+        # frida one, say) kept the process alive, unseen, its tray gone, and
+        # the next update could not replace its files (2026-10-16). The
+        # hook's unloading keeps its own 20 s within it.
+        killer = threading.Timer(SHUTDOWN_DEADLINE_SECS, _force_exit,
+                                 args=("shutdown took too long",))
+        killer.daemon = True
+        killer.start()
         try:
             app.menubridge.stop()
         except Exception:
@@ -111,6 +136,9 @@ def _cli():
     setup_logging()
     try:
         main()
+        # shut down cleanly: nothing left to wait for (a stray thread would
+        # keep the process alive, unseen)
+        _force_exit()
     except KeyboardInterrupt:
         # Ctrl+C from source is a normal stop; main() has already detached
         print("[meter] stopped.", file=sys.stderr)
