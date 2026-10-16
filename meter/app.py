@@ -43,7 +43,7 @@ from me import MeStore
 from gamedata import (
     MODEL_FORMAT, REGENERATING, _boss_label, char_look, _element_done, _fr_names, bestiary_catalogue,
     _codex_thresholds, _table, achievements_catalogue,
-    _spark_units, _unit_label,
+    _spark_units, _unit_label, _zone_label,
     build_data, collection_catalogue, dungeon_catalogue,
     item_rarity,
     dungeon_name, item_icon, item_label, item_type,
@@ -227,7 +227,8 @@ class App:
                        "currencies": False, "minimap": False, "quest": False,
                        "launcher": False, "group": False}
         # the quests overlay: its kinds shown, its lines at most
-        self._quest_kinds = {"drop": True, "codex": True, "ach": True}
+        self._quest_kinds = {"zone": True, "drop": True, "codex": True, "ach": True}
+        self._activities = {}               # hero -> activity id -> its state (the hook's)
         self._quest_max = 12
         # the minimap: the hero where the hook last saw it (x, y, facing,
         # level, when), its shape, turned with the hero or north up, its
@@ -2505,6 +2506,8 @@ class App:
                                  for r in lines if r.get("id")]}]
             elif oid == "quest":
                 rows += [sec(tr("Quêtes affichées")),
+                         tog(tr("Région : coffres, orbes rouges et activités"), self._quest_kinds["zone"],
+                             "quest_set", {"key": "zone"}),
                          tog(tr("Montures et planeurs à faire tomber"), self._quest_kinds["drop"],
                              "quest_set", {"key": "drop"}),
                          tog(tr("Codex"), self._quest_kinds["codex"],
@@ -2651,6 +2654,12 @@ class App:
             return sorted(got, key=lambda r: unicodedata.normalize(
                 "NFKD", str(r.get("t") or "")).encode("ascii", "ignore").decode().casefold())
 
+        # the hero's zone (the game map's "Méridion"): its chests and red
+        # orbs found out of all, its activities (done or not, the game's)
+        if kinds_on.get("zone") and pos and pos[3] == MINIMAP_WORLD \
+                and now - pos[4] < MINIMAP_POS_SECS and not self.ui_state.in_dungeon():
+            self._quest_zone(rows, head, pos[0], pos[1])
+
         # the quests of no place the player follows (Réglages: checked)
         pinned = []
         for q in self._quest_offplace():
@@ -2778,6 +2787,48 @@ class App:
         return {"rows": rows, "n": sum(1 for r in rows if "sec" not in r),
                 "visible": int(self._quest_max),
                 "where": dungeon_name(run["kind"]) if run and run.get("kind") else ""}
+
+    def _quest_zone(self, rows, head, hx, hy):
+        """The zone the hero is in (its nearest placed point's), its
+        counters and its activities, as rows of the quests overlay."""
+        wm = world_map()
+        pts = wm.get("points") or []
+        acts = wm.get("activities") or []
+        near = min((p for p in list(pts) + list(acts) if p.get("area")),
+                   key=lambda p: (p["x"] - hx) ** 2 + (p["y"] - hy) ** 2, default=None)
+        if near is None:
+            return
+        area = near["area"]
+        els = self._elements()
+        states = ((els.get("heroes") or {}).get(els.get("last")) or {}).get("states")
+        cnt = []
+        for c, icon in (("chest", "mk:chest"), ("orb", "mk:orb")):
+            mine = [p for p in pts if p.get("area") == area and p.get("c") == c]
+            if mine:
+                got = sum(1 for p in mine if states is not None and _element_done(states, p["id"]))
+                cnt.append([icon, f"{got}/{len(mine)}" if states is not None else f"?/{len(mine)}"])
+        done_of = self._activities.get(els.get("last")) or {}
+        got = []
+        for a in acts:
+            if a.get("area") != area:
+                continue
+            done = _element_done(done_of, a["id"])
+            got.append({"t": dungeon_name(a["id"]), "s": _zone_label(a.get("zone")),
+                        "r": "✓" if done else "", "done": done, "name": "z:" + a["id"]})
+        if not cnt and not got:
+            return
+        head(_zone_label(area), "ban:3E8E8A:1")
+        if cnt:
+            rows.append({"cnt": cnt, "name": "z:cnt"})
+        # those to do first, then those done; each by name
+        rows += sorted(got, key=lambda r: (r["done"], unicodedata.normalize(
+            "NFKD", r["t"]).encode("ascii", "ignore").decode().casefold()))
+
+    def on_activities(self, p):
+        """The hero's activities as the game keeps them (hook thread)."""
+        st = p.get("states")
+        if isinstance(st, dict):
+            self._activities[p.get("hero") or "?"] = st
 
     def _invoked(self, u):
         """An invoked monster (the game's French name "… invoqué(e)", its id

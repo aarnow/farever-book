@@ -734,6 +734,7 @@ function hookGameTick(base) {
                     codexDue = false;
                     refreshCodex();
                     refreshElements();
+                    refreshActivities();
                 }
             }
         });
@@ -1479,6 +1480,48 @@ function progressMap(field) {
 }
 
 // GAME THREAD ONLY (hbkeys/hbget allocate).
+// The hero's activities (Progress.activities: id -> its proxy): each one's
+// value as the game keeps it, its type told once to the log (its "done"
+// read from it once known: a completed time, as the elements')
+let activitiesSig = "", activitiesTold = false;
+function refreshActivities() {
+    const h = progressMap("activities");
+    if (!h || !hbKeys || !hbGet) return;
+    try {
+        const keys = hbKeys(h);
+        if (!keys || keys.isNull()) return;
+        const n = keys.add(16).readS32();
+        if (n < 0 || n > 5000) return;
+        const out = {}, types = {};
+        for (let i = 0; i < n; i++) {
+            const kb = keys.add(24 + i * 8).readPointer();
+            if (!kb || kb.isNull()) continue;
+            const id = kb.readUtf16String();
+            if (!id) continue;
+            const v = hbGet(h, kb);
+            if (!v || v.isNull()) { out[id] = null; continue; }
+            const t = typeName(v);
+            types[t] = (types[t] || 0) + 1;
+            // done only with a completion time (as the elements'): any
+            // other kind of value told to the log, never taken as done
+            let val = null;
+            if (t === "hxbit.ObjProxy_Ocompleted_Float") {
+                try { val = v.add(OFF.ElementProxy ? OFF.ElementProxy.completed : 24).readDouble(); } catch (e) {}
+            }
+            out[id] = val;
+        }
+        if (!activitiesTold) {
+            activitiesTold = true;
+            log("activities: " + n + " read, their values " + JSON.stringify(types)
+                + " e.g. " + JSON.stringify(Object.entries(out).slice(0, 4)));
+        }
+        const sig = localName + JSON.stringify(out);
+        if (sig === activitiesSig) return;
+        activitiesSig = sig;
+        send({ kind: "activities", hero: localName, states: out });
+    } catch (e) {}
+}
+
 function refreshElements() {
     const h = progressMap("elements");
     if (!h || !hbKeys || !hbGet) return;

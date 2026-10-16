@@ -2471,6 +2471,7 @@ class QuestView:
     W = 300
     ROW = 4 + LH13 + 1 + LH11 + 4
     SEC = LH13 + 14
+    CNT = 28                            # a line of counters
 
     def __init__(self, tr, icon_fn=None):
         self.tr = tr
@@ -2537,11 +2538,11 @@ class QuestView:
         else:
             self.more = (False, False)
         probe = Paint(1, 1, k)
-        laid = [None if "sec" in r else self._lines(probe, r, tw_) for r in rows]
+        laid = [None if "sec" in r or "cnt" in r else self._lines(probe, r, tw_) for r in rows]
         where = q.get("where") or ""
         top = (LH11 + 8) if where else 0
-        body = 6 + top + sum(self.SEC if "sec" in r else self._row_h(*laid[i])
-                             for i, r in enumerate(rows)) + 6
+        body = 6 + top + sum(self.SEC if "sec" in r else self.CNT if "cnt" in r
+                             else self._row_h(*laid[i]) for i, r in enumerate(rows)) + 6
         if not rows:
             body = 6 + top + LH12 + 6           # a sentence alone
         H = 44 + body + 22
@@ -2568,6 +2569,18 @@ class QuestView:
                 tw = p.width(t, 12.5, 700, 0.8)
                 p.hline(hx + tw + 8, y + 7 + LH13 / 2, max(0, W - 24 - hx - tw - 8), OV_LINE, 0.5)
                 y += self.SEC
+                continue
+            if "cnt" in r:
+                # counters on a line: each its icon and its count
+                cx = 18
+                for key, txt in r["cnt"]:
+                    im = self._pic(key, round(20 * k), None)
+                    if im is not None:
+                        p._put(im, round((cx + 10) * k - im.width / 2),
+                               round((y + self.CNT / 2) * k - im.height / 2))
+                    p.text(str(txt), cx + 24, y + (self.CNT - LH13) / 2, LH13, 13, 700, OV_TEXT)
+                    cx += 24 + p.width(str(txt), 13, 700) + 22
+                y += self.CNT
                 continue
             tl, sl = laid[i]
             rh = self._row_h(tl, sl)

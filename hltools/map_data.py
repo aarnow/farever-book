@@ -66,8 +66,21 @@ def build(game_dir, tile_dir=None):
             z = zones[z].get("parent")
         return None
 
+    def area(z):
+        """The zone right under its region (the game's map's "Méridion"
+        for Z1_Meridion_Sand), or ""."""
+        seen = set()
+        while z in zones and z not in seen:
+            seen.add(z)
+            up = zones[z].get("parent")
+            if up in zones and zones[up].get("type") == 0:
+                return z
+            z = up
+        return ""
+
     points = []
     extra = []
+    activities = {}
     prefab_ids = {}
     prefab_gathers = {}
     units = {ln["id"]: ln for s in cdb["sheets"] if s["name"] == "unit"
@@ -132,7 +145,21 @@ def build(game_dir, tile_dir=None):
             if cat and eid:
                 points.append({"c": cat, "id": eid,
                                "x": round(wx, 1), "y": round(wy, 1),
-                               "zone": zone or "", "region": region(zone) or ""})
+                               "zone": zone or "", "region": region(zone) or "",
+                               "area": area(zone)})
+            # an activity placed in the world (its row inside: its kind,
+            # its zone), once each
+            if (props.get("$cdbtype") == "activity" and isinstance(props.get("id"), str)
+                    and isinstance(x, (int, float)) and isinstance(y, (int, float))
+                    and props["id"] not in activities):
+                activities[props["id"]] = {"id": props["id"], "x": round(wx, 1), "y": round(wy, 1),
+                                           "zone": zone or "", "area": area(zone)}
+            if (o.get("$cdbtype") == "activity" and isinstance(o.get("id"), str)
+                    and o.get("inherit")):
+                a = activities.setdefault(o["id"], {"id": o["id"]})
+                a["k"] = o["inherit"]
+                if o.get("zoneBaked") and not a.get("zone"):
+                    a["zone"], a["area"] = o["zoneBaked"], area(o["zoneBaked"])
             if isinstance(x, (int, float)) and isinstance(y, (int, float)):
                 more = _extra(o, props, prefab_gather, units)
                 if more:
@@ -158,7 +185,10 @@ def build(game_dir, tile_dir=None):
             "tile_px": TILE_PX, "tx": [min(xs), max(xs)],
             "ty": [min(ys), max(ys)],
             "tiles": sorted(f"{tx}_{ty}" for tx, ty in tiles)}
-    return {"meta": meta, "points": points, "extra": extra}
+    # the activities placed (a position, a kind): the quests overlay's
+    # "region" (the zone's activities, done or not)
+    acts = [a for a in activities.values() if "x" in a and a.get("k")]
+    return {"meta": meta, "points": points, "extra": extra, "activities": acts}
 
 
 MERCHANTS = {"WanderingMerchant.prefab", "Glory_Merchant.prefab"}

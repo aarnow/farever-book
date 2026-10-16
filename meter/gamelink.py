@@ -92,7 +92,7 @@ class GameSession:
                   "selfprofile": "on_character", "elements": "on_elements",
                   "cursor": "on_cursor", "pos": "on_pos",
                   "units": "on_units", "open_panel": "on_open_panel",
-                  "group": "on_group"}
+                  "group": "on_group", "activities": "on_activities"}
 
     def _on_dungeon(self, p):
         self.dungeon.update(p.get("d") or {})

@@ -431,6 +431,8 @@ def hook_layout(code):
                      "itemProgress": progress["itemProgress"][0],
                      # element id -> state: chests, orbs, obelisks...
                      "elements": progress["elements"][0],
+                     # activity id -> its state (done ones among them)
+                     "activities": progress["activities"][0],
                      # counter id -> value, the Luck_* counters among them
                      "counters": progress["counters"][0],
                      "achievements": progress["achievements"][0],
