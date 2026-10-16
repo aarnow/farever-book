@@ -247,6 +247,8 @@ class App:
         # only the enemies a quest wants (the Quêtes overlay's), its button
         self._mm_quest_only = False
         self._quest_units = set()
+        self._quest_codex = "next"          # the codex's rank aimed at: next, or rank 1 only
+        self._quest_reach = 200             # how far a monster's spawn counts (world units)
         self._quest_seen = {}               # monster seen alive -> when (the quests')
         self._quest_pins = set()            # the quests of no place the player follows
         # the currencies overlay: those the player hid, how many a line
@@ -664,6 +666,10 @@ class App:
                 self._quest_kinds[k] = qk[k]
         if isinstance(data.get("quest_max"), int) and 3 <= data["quest_max"] <= 40:
             self._quest_max = data["quest_max"]
+        if isinstance(data.get("quest_reach"), int) and                 self.QUEST_REACH[0] <= data["quest_reach"] <= self.QUEST_REACH[1]:
+            self._quest_reach = data["quest_reach"]
+        if data.get("quest_codex") in self.QUEST_CODEX:
+            self._quest_codex = data["quest_codex"]
         if isinstance(data.get("quest_pins"), list):
             self._quest_pins = {str(x) for x in data["quest_pins"]}
         on = data.get("overlay_on")
@@ -772,6 +778,7 @@ class App:
                 "cur_hidden": sorted(self._cur_hidden),
                 "cur_per_row": int(self._cur_per_row),
                 "quest_kinds": dict(self._quest_kinds), "quest_max": int(self._quest_max),
+                "quest_codex": self._quest_codex, "quest_reach": int(self._quest_reach),
                 "quest_pins": sorted(self._quest_pins),
                 "overlay_lock_always": bool(self._ov_lock_always),
                 "overlay_hide_free": bool(self._ov_hide_free),
@@ -2500,12 +2507,17 @@ class App:
                 rows += [sec(tr("Quêtes affichées")),
                          tog(tr("Montures et planeurs à faire tomber"), self._quest_kinds["drop"],
                              "quest_set", {"key": "drop"}),
-                         tog(tr("Codex : prochain palier"), self._quest_kinds["codex"],
+                         tog(tr("Codex"), self._quest_kinds["codex"],
                              "quest_set", {"key": "codex"}),
+                         cho(tr("Palier du codex visé"), self._quest_codex,
+                             [[k, tr(t)] for k, t in self.QUEST_CODEX.items()],
+                             "quest_set", {"key": "codex_rank"}),
                          tog(tr("Succès du personnage"), self._quest_kinds["ach"],
                              "quest_set", {"key": "ach"}),
                          rng(tr("Lignes visibles (le reste à la molette)"), 3, 40, self._quest_max,
-                             "quest_set", {"key": "max"}, step=1)]
+                             "quest_set", {"key": "max"}, step=1),
+                         rng(tr("Distance des points d'apparition"), *self.QUEST_REACH,
+                             self._quest_reach, "quest_set", {"key": "reach"}, step=25)]
                 free = self._quest_offplace()
                 if free:
                     rows += [sec(tr("Quêtes sans zone (à suivre)")),
@@ -2555,7 +2567,7 @@ class App:
     # collection, this character's achievements.
     QUEST_FOES_SECS = 10
     # the spawn points that tell the sub-zones around the hero (world units)
-    QUEST_ZONE_REACH = 300
+    QUEST_REACH = (50, 1500)        # the reach the player sets (world units)
     # a monster seen alive, no spawn point of its own: kept that long
     QUEST_SEEN_SECS = 90
     # an achievement's banner by its category (the game's: its colour, its
@@ -2565,6 +2577,11 @@ class App:
                    "WorldEvents": "ban:7B3FA0:4", "Collection": "ban:C55A9C:4",
                    "Jobs": "ban:C9902F:4", "Character": "ban:4F7FD6:4",
                    "Reputation": "ban:5E9E3E:4"}
+
+    # the codex's rank the quests aim at: each monster's next, or only its
+    # first (those not at rank 1 yet)
+    QUEST_CODEX = {"next": "Prochain palier", "rank1": "Palier 1 seulement",
+                   "rank2": "Palier 2 seulement"}
 
     def _quest_spec(self):
         kinds_on = self._quest_kinds
@@ -2586,22 +2603,25 @@ class App:
         if pos and pos[3] == MINIMAP_WORLD and now - pos[4] < MINIMAP_POS_SECS                 and not self.ui_state.in_dungeon():
             hx, hy = pos[0], pos[1]
             spawns = best.get("spawns") or {}
-            r2 = self.QUEST_ZONE_REACH ** 2
-            zones = {z for pts in spawns.values() for sx, sy, z in pts
-                     if (sx - hx) ** 2 + (sy - hy) ** 2 <= r2}
+            # each monster by its nearest spawn point (the levels', as the
+            # map's "where to find it"), within the player's reach
+            r2 = self._quest_reach ** 2
             dist = {}
             for u, pts in spawns.items():
-                d = [(sx - hx) ** 2 + (sy - hy) ** 2 for sx, sy, z in pts if z in zones]
-                if d:
-                    dist[u] = min(d)
+                d = min(((sx - hx) ** 2 + (sy - hy) ** 2 for sx, sy, _z in pts), default=None)
+                if d is not None and d <= r2:
+                    dist[u] = d
             near += sorted(dist, key=dist.get)
         # the invoked monsters (their ids end with _FS, the game's "Invoqué
         # ..."): of no use, never a quest
         near = [u for u in near if not self._invoked(u)]
         seen = self._quest_seen
-        if now - at < self.QUEST_FOES_SECS:
-            for kind, *_r in foes:
-                seen[kind] = now
+        if now - at < self.QUEST_FOES_SECS and pos:
+            # seen alive within the same reach (an event's, a summon's)
+            r2 = self._quest_reach ** 2
+            for kind, cx, cy, *_r in foes:
+                if (cx - pos[0]) ** 2 + (cy - pos[1]) ** 2 <= r2:
+                    seen[kind] = now
         for kind in sorted(seen, key=lambda k: -seen[k]):
             if now - seen[kind] > self.QUEST_SEEN_SECS:
                 del seen[kind]
@@ -2698,8 +2718,13 @@ class App:
                 n, rank = ((ranks.get(u) or [0, 0]) + [0, 0])[:2]
                 n, rank = int(n or 0), int(rank or 0)
                 th = thr.get("elite" if u in elite else "big" if u in big else "foe") or []
-                if rank >= len(th):
+                # the rank aimed at: the next, or only the first or the
+                # second (the one whose completion gives experience), the
+                # kills towards it whatever the rank before
+                aim = {"rank1": 0, "rank2": 1}.get(self._quest_codex, rank)
+                if rank > aim or aim >= len(th):
                     continue
+                rank = aim
                 need = th[rank]
                 if need <= n:
                     continue                # the game's rank behind: not told
@@ -2744,6 +2769,9 @@ class App:
             if got:
                 head(tr("Succès"), "ban:C9902F:4")
                 rows += abc(got)
+        # the minimap circles the monsters of the journal shown, and only those
+        if not self._ov_on.get("quest"):
+            useful.clear()
         if not rows:
             return dict(empty, where=dungeon_name(run["kind"]) if run and run.get("kind") else "")
         # every row (the overlay shows so many, the rest by its wheel)
@@ -2816,8 +2844,15 @@ class App:
             (self._quest_pins.add if v else self._quest_pins.discard)(str(p["id"]))
             self._save_settings()
             return
-        if key in self._quest_kinds:
+        if key == "codex_rank" and v in self.QUEST_CODEX:
+            self._quest_codex = v
+        elif key in self._quest_kinds:
             self._quest_kinds[key] = bool(v)
+        elif key == "reach":
+            try:
+                self._quest_reach = max(self.QUEST_REACH[0], min(self.QUEST_REACH[1], int(v)))
+            except (TypeError, ValueError):
+                return
         elif key == "max":
             try:
                 self._quest_max = max(3, min(40, int(v)))

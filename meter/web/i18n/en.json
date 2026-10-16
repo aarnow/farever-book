@@ -1464,5 +1464,10 @@
  "Barre des overlays": "Overlays bar",
  "Invitation de groupe": "Group invitation",
  "Style minimaliste": "Minimalist style",
- "Notification au centre de l'écran": "Notification at the centre of the screen"
+ "Notification au centre de l'écran": "Notification at the centre of the screen",
+ "Palier du codex visé": "Codex tier aimed at",
+ "Prochain palier": "Next tier",
+ "Palier 1 seulement": "Tier 1 only",
+ "Distance des points d'apparition": "Spawn points' distance",
+ "Palier 2 seulement": "Tier 2 only"
 }
