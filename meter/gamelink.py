@@ -31,8 +31,6 @@ FRIDA_GOOD_VERSION = "17.18.0"
 # How long the game's threads get to leave our hooks' trampolines before
 # the agent is unloaded (the hooked functions are short).
 HOOK_DRAIN_SECS = 1.0
-# How long the game gets to undo the in-game options (its next frames)
-RESTORE_WAIT_SECS = 1.5
 
 
 def _unload_hook(script):
@@ -41,15 +39,6 @@ def _unload_hook(script):
     away crashes the game (see meter_hook.js)."""
     try:
         exports = getattr(script, "exports_sync", None) or script.exports
-        # the game given back as it was first (the in-game options' changes,
-        # undone on the game's thread at its next frame): waited for a while
-        try:
-            exports.restore()
-            until = time.monotonic() + RESTORE_WAIT_SECS
-            while time.monotonic() < until and not exports.restored():
-                time.sleep(0.05)
-        except Exception as e:
-            print(f"[meter] hook restore call failed ({e})", file=sys.stderr)
         exports.shutdown()
         time.sleep(HOOK_DRAIN_SECS)
     except Exception as e:
@@ -91,7 +80,7 @@ class GameSession:
                   "roster": "on_character", "profile": "on_character",
                   "selfprofile": "on_character", "elements": "on_elements",
                   "cursor": "on_cursor", "pos": "on_pos",
-                  "units": "on_units", "open_panel": "on_open_panel",
+                  "units": "on_units",
                   "group": "on_group", "activities": "on_activities"}
 
     def _on_dungeon(self, p):
@@ -624,9 +613,6 @@ class GameSession:
             self.link.step("hook", "ok", "")
         self.ready["ok"] = p.get("ok")
         self.ready["early"] = bool(p.get("early"))
-        app = _app()
-        if app is not None and p.get("ok"):
-            app.on_hook_ready()
         print(f"[meter] hook ready ok={p.get('ok')}"
               + (" (game still booting)" if self.ready["early"] else ""),
               file=sys.stderr)

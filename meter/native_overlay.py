@@ -3585,9 +3585,15 @@ class ConfigView:
             p.fill(mx, y, mw, th, self.TAB_ON if on else self.TAB_HOVER if hov else self.TAB)
             if on:
                 p.ring(mx + 4, y + 4, mw - 8, th - 8, 1, self.TAB_FRAME)
-            glyph = _piece(f"ui_tab_{self.TAB_ICONS.get(t['id'], 'Live')}.png")
-            if glyph is not None:
-                p.mask_image(glyph, mx + 14, y + (th - 24) / 2, 24, 24, "#FFFFFF")
+            # its glyph: the overlays' bar's own (the quests' star), the
+            # bar itself the gear
+            if t["id"] == "launcher":
+                _icon(p, "gear", mx + 16, y + (th - 20) / 2, 20, 20, "#FFFFFF")
+            else:
+                glyph = (_ov_glyph(t["id"]) if t["id"] == "quest"
+                         else _piece(f"ui_tab_{self.TAB_ICONS.get(t['id'], 'Live')}.png"))
+                if glyph is not None:
+                    p.mask_image(glyph, mx + 14, y + (th - 24) / 2, 24, 24, "#FFFFFF")
             tag_w = 0
             if t.get("tag"):
                 # a small pill on its right (an experimental part, say)
@@ -3636,66 +3642,7 @@ class ConfigView:
             top = []
             self._picker(p, x1, row_y[pk["ref"][1]], H, pk, top)
             hits[:0] = top
-        md = ui.get("modal")
-        if md:
-            top = []
-            self._import_box(p, W, H, md, top)
-            hits[:0] = top
         return p, hits, W, H
-
-    def _field(self, p, x, y, w, label, text, hint, focus, hits, kind):
-        """A text field: its label over it, its text (its end when longer),
-        a caret when typed in; a click gives it the keyboard."""
-        p.text(label, x, y, LH12, 12, 700, self.INK)
-        fy, fh = y + LH12 + 4, 30
-        p.fill(x, fy, w, fh, (255, 252, 246), r=4)
-        p.ring(x, fy, w, fh, 2 if focus else 1, self.RED if focus else self.LINE, r=4)
-        shown = text
-        while shown and p.width(shown, 13, 400) > w - 24:
-            shown = shown[max(1, len(shown) // 8):] if len(shown) > 40 else shown[1:]
-        if text:
-            p.text(("…" if shown != text else "") + shown, x + 10, fy + 15 - LH13 / 2, LH13, 13,
-                   400, self.INK)
-        else:
-            p.text(hint, x + 10, fy + 15 - LH13 / 2, LH13, 13, 400, self.INK, alpha=0.45)
-        if focus:
-            cw = p.width(("…" if shown != text else "") + shown, 13, 400) if text else 0
-            p.fill(x + 11 + cw, fy + 8, 1.5, 14, self.INK)
-        hits.append((x, fy, w, fh, kind, None))
-        return fy + fh
-
-    def _import_box(self, p, W, H, md, hits):
-        """The import of a quick setup: its name, its code (pasted), the
-        app's answer when it refuses it; Importer / Annuler."""
-        tr = self.tr
-        p.fill(8, 44, W - 16, H - 66, (0, 0, 0), 0.35)
-        bw, bh = 440, 268
-        bx, by = (W - bw) / 2, max(56, (H - bh) / 2)
-        p.fill(bx + 2, by + 3, bw, bh, (0, 0, 0), 0.25, r=8)
-        p.fill(bx, by, bw, bh, self.BOX, r=8)
-        p.ring(bx, by, bw, bh, 1, self.LINE, r=8)
-        x, w = bx + 20, bw - 40
-        p.text(tr("Importer une configuration"), x, by + 16, LH13, 15, 700, self.INK)
-        y = by + 16 + 30
-        y = self._field(p, x, y, w, tr("Nom"), md["name"], tr("Le nom dans la liste"),
-                        md["focus"] == "name", hits, "imp_name")
-        y = self._field(p, x, y + 12, w, tr("Code"), md["code"], tr("Colle le code ici (Ctrl+V)"),
-                        md["focus"] == "code", hits, "imp_code")
-        if md.get("err"):
-            p.text(md["err"], x, y + 8, LH12, 12, 700, self.RED, clip=w)
-        elif md.get("seq") is not None:
-            p.text(tr("Vérification…"), x, y + 8, LH12, 12, 400, self.INK)
-        ty = by + bh - 16 - 28
-        ow = p.width(tr("Importer"), 13, 700) + 32
-        cw_ = p.width(tr("Annuler"), 13, 700) + 32
-        ox = bx + bw - 20 - ow
-        cx = ox - 10 - cw_
-        p.fill(cx, ty, cw_, 28, self.TRACK, r=4)
-        p.text(tr("Annuler"), cx, ty + 14 - LH13 / 2, LH13, 13, 700, self.CREAM, align="center", w=cw_)
-        p.fill(ox, ty, ow, 28, self.RED, r=4)
-        p.text(tr("Importer"), ox, ty + 14 - LH13 / 2, LH13, 13, 700, self.CREAM, align="center", w=ow)
-        hits += [(cx, ty, cw_, 28, "imp_cancel", None), (ox, ty, ow, 28, "imp_ok", None)]
-        hits.append((0, 0, W, H, "imp_box", None))
 
     MAX_BODY = 540
     max_scroll = 0
@@ -4002,10 +3949,8 @@ class NativeConfig(NativeOverlay):
     size and opacity show on it at once."""
 
     HAND = NativeOverlay.HAND + ("step", "choice", "card", "pick_open", "pick_sq", "pick_v", "pick_a",
-                                 "pick_ok", "pick_none", "sec_fold", "btn", "imp_name",
-                                 "imp_code", "imp_ok", "imp_cancel")
+                                 "pick_ok", "pick_none", "sec_fold", "btn")
     HOVER_ARGS = NativeOverlay.HOVER_ARGS + ("card", "pick_open", "btn")
-    MODAL_HAND = ("imp_name", "imp_code", "imp_ok", "imp_cancel")
     HOLD_TO_MOVE = (None,)
 
     def __init__(self, pipe, lang, catalog, folder, overlays):
@@ -4023,8 +3968,6 @@ class NativeConfig(NativeOverlay):
         self._folded = set()                # (tab, section row) folded
         self._sb_drag = None                # its scrollbar held: (arg, y, scroll)
         self._picker = None                 # the palette open: {ref, h, s, v}
-        self._modal = None                  # the import open: {name, code, focus, err, seq}
-        self._modal_seq = 0
         self._pick_drag = None              # its square or bar held
         self._pick_swallow = False          # a press that closed it: its release ignored
 
@@ -4051,7 +3994,6 @@ class NativeConfig(NativeOverlay):
                 self.redraw()
         if data != self._data:
             self._data = data
-            self._import_answer()
             # a value the app now has: no more held here
             self._local = {k: v for k, v in self._local.items() if self._row_value(k) != v}
             if self.shown:
@@ -4101,8 +4043,6 @@ class NativeConfig(NativeOverlay):
         if self.shown and self.hwnd:
             if self._picker is not None:
                 self.ui.run(self._pick_close)
-            if self._modal is not None:
-                self.ui.run(self._import_close)
             self.ui.run(lambda: _U32.ShowWindow(self.hwnd, SW_HIDE))
         self.shown = False
 
@@ -4116,7 +4056,7 @@ class NativeConfig(NativeOverlay):
         self._k = k
         p, hits, _w, _h = self._view.draw(k, k, self._data, self._tab,
                                           dict(self._ui, picker=self._picker, scroll=self._scroll,
-                                               folded=self._folded, modal=self._modal),
+                                               folded=self._folded),
                                           self._local, self._icon, self._preview)
         self._hits = hits
         self._img = p.img
@@ -4179,90 +4119,7 @@ class NativeConfig(NativeOverlay):
             self._present()
 
     # -- its controls -------------------------------------------------------
-    # -- the import of a quick setup ---------------------------------------
-    def _import_open(self):
-        if self._picker is not None:
-            self._pick_close()
-        self._modal = {"name": "", "code": "", "focus": "name", "err": None, "seq": None}
-        self._keys(True)
-        self._redraw()
-
-    def _import_close(self):
-        self._modal = None
-        self._keys(False)
-        self._redraw()
-
-    def _import_send(self):
-        md = self._modal
-        if md is None or md.get("seq") is not None:
-            return
-        if not md["name"].strip():
-            md["err"] = self.tr("Donne un nom à cette configuration")
-            md["focus"] = "name"
-        elif not md["code"].strip():
-            md["err"] = self.tr("Colle le code à importer")
-            md["focus"] = "code"
-        else:
-            self._modal_seq += 1
-            md.update(err=None, seq=self._modal_seq)
-            self._notify("quick_import", {"name": md["name"].strip(), "code": md["code"].strip(),
-                                          "seq": self._modal_seq})
-        self._redraw()
-
-    def _import_answer(self):
-        """The app's answer to the import sent: closed when it took it,
-        its reason shown when it refused it."""
-        md = self._modal
-        if md is None or md.get("seq") is None:
-            return
-        for t in (self._data or {}).get("tabs") or ():
-            for r in t["rows"]:
-                ans = r.get("imp") if r.get("k") == "btns" else None
-                if ans and ans.get("seq") == md["seq"]:
-                    if ans.get("ok"):
-                        self._import_close()
-                    else:
-                        md.update(seq=None, err=ans.get("msg") or "")
-                        self._redraw()
-                    return
-
-    def _import_key(self, char, code):
-        md = self._modal
-        f = md["focus"]
-        most = 40 if f == "name" else 8000
-        if char:
-            if code == 0x16:                    # Ctrl+V
-                try:
-                    from winsys import read_text_from_clipboard
-                    txt = read_text_from_clipboard() or ""
-                except Exception:  # noqa: BLE001
-                    txt = ""
-                txt = " ".join(txt.split()) if f == "name" else "".join(txt.split())
-                md[f] = (md[f] + txt)[:most]
-            elif code >= 32 and len(md[f]) < most:
-                md[f] += chr(code)
-            else:
-                return
-            md["err"] = None
-            self._redraw()
-            return
-        if code == 0x08:                        # Backspace
-            md[f] = md[f][:-1]
-        elif code == 0x09:                      # Tab
-            md["focus"] = "code" if f == "name" else "name"
-        elif code == 0x0D:                      # Enter
-            self._import_send()
-            return
-        elif code == 0x1B:                      # Escape
-            self._import_close()
-            return
-        else:
-            return
-        self._redraw()
-
     def on_wheel(self, delta, x, y):
-        if self._modal is not None:
-            return
         if self._view.max_scroll:
             self._scroll_to(self._scroll.get(self._view.cur_id, 0) - delta / 120 * 48)
 
@@ -4274,29 +4131,9 @@ class NativeConfig(NativeOverlay):
             self._redraw()
 
     def on_mouse(self, ev, x, y):
-        """The import window first, while open (nothing else under it). The
-        palette next, while open: its square and bar held and dragged, a
-        press elsewhere closes it (and does nothing else). The scrollbar
-        held moves the rows."""
-        if self._modal is not None:
-            if ev == "move":
-                kind, _a, _r = self._hit(x, y)
-                self._cursor_kind = "hand" if kind in self.MODAL_HAND else "arrow"
-                return
-            if ev != "down":
-                return
-            kind, _a, _r = self._hit(x, y)
-            if kind == "imp_name":
-                self._modal["focus"] = "name"
-                self._redraw()
-            elif kind == "imp_code":
-                self._modal["focus"] = "code"
-                self._redraw()
-            elif kind == "imp_ok":
-                self._import_send()
-            elif kind == "imp_cancel":
-                self._import_close()
-            return
+        """The palette first, while open: its square and bar held and
+        dragged, a press elsewhere closes it (and does nothing else). The
+        scrollbar held moves the rows."""
         if self._sb_drag is not None:
             (ty, th_, tb), y0, s0 = self._sb_drag
             if ev == "move":
@@ -4416,9 +4253,6 @@ class NativeConfig(NativeOverlay):
     def on_key(self, char, code):
         """A code typed: hex digits (a # first), Backspace, Enter (kept),
         Escape (dropped). The colour follows as soon as it is whole."""
-        if self._modal is not None:
-            self._import_key(char, code)
-            return
         pk = self._picker
         if pk is None or pk.get("text") is None:
             return
@@ -4529,10 +4363,7 @@ class NativeConfig(NativeOverlay):
             r = self._row(ref)
             if r is not None and j < len(r.get("items") or ()):
                 it = r["items"][j]
-                if it["act"] == "@import":
-                    self._import_open()          # the window here, the app sent to after
-                else:
-                    self._notify(it["act"], dict(it.get("p") or {}))
+                self._notify(it["act"], dict(it.get("p") or {}))
         elif kind == "sec_fold":
             self._folded ^= {arg}
             self._redraw()

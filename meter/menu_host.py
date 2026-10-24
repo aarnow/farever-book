@@ -460,11 +460,6 @@ class AppWindow:
             # the game gone: no chooser over nothing
             if self.picker is not None and not (msg.get("d") or {}).get("game"):
                 self.picker.hide()
-        elif t == "config_open":
-            # the Farever Book button of the game's menu
-            cfg = native_overlay.CONFIG[0]
-            if cfg is not None:
-                cfg.open()
         elif t == "cursor":
             self._game_cursor = (bool(msg.get("win")), bool(msg.get("alt")),
                                  time.monotonic(), bool(msg.get("load")),

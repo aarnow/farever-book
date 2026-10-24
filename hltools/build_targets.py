@@ -40,34 +40,10 @@ TARGETS = (
     # the journals' crowd controls (stun, root, slow...)
     ("status_fns", ("st.skill.Status.init",), "status target",
      "the journals show no crowd control"),
-    # the boss bars' values: their health bar's text shown (the game hides
-    # it there; its update writes "value / max" once it is)
-    ("bar_fns", ("h2d.Object.set_visible",), "bar target",
-     "no health values on the boss bars"),
-    # the monsters' nameplates (FoeWidget): its update each frame (the
-    # closure initActive binds, found below), the gauge's inset (its frame)
-    ("foe_fns", ("ui.hud.FoeWidget.initActive",
-                 "ui.comp.BaseGauge.set_barWidth", "ui.comp.BaseGauge.set_barHeight",
-                 "ui.comp.BaseGauge.applyColorTo", "h2d.Object.set_filter",
-                 "ui.comp.BaseGauge.set_text", "ui.comp.FmtText.set_text",
-                 "h2d.$Bitmap.__constructor__", "ui.$BaseUI.loadTextIcon",
-                 "h2d.$ScaleGrid.__constructor__", "h2d.ScaleGrid.set_width",
-                 "h2d.$Tile.fromColor", "shiro.ui.$DynamicBackground.__constructor__",
-                 "ui.notify.NotifyManager.show", "st.player.Whispers.onInviteGroup",
-                 "ui.win.BaseDialog.init", "h2d.Text.set_textColor", "ent.Unit.get_maxHealth",
-                 "ent.Unit.getShield",
-                 "shiro.ui.DynamicBackground.set_background",
-                 "shiro.ui.DynamicBackground.set_backgroundAlpha",
-                 "shiro.ui.DynamicBackground.sync",
-                 "h2d.ScaleGrid.set_height",
-                 "h2d.filter.$Glow.__constructor__"),
-     "nameplate target", "no targeting options"),
-    # the game's menu (Échap): a Farever Book button made in it, as the
-    # game makes its own (a Button, its click, its place after Options)
-    ("menu_fns", ("ui.win.EscapeMenu.init", "ui.comp.$Button.__constructor__",
-                  "ui.UIElement.set_onClick", "h2d.Object.addChildAt",
-                  "h2d.Object.getChildIndex", "ui.win.BaseWindow.closeWindow"), "menu target",
-     "no Farever Book button in the game's menu"),
+    # the group overlay: a member's greatest health and shield, as the
+    # game works them out (they compute, change nothing)
+    ("group_fns", ("ent.Unit.get_maxHealth", "ent.Unit.getShield"), "group target",
+     "the group overlay shows no greatest health nor shield"),
     # the character picked on the select screen: its id in the game's
     # database (HeroData is null on the client), two may share a name
     ("select_fns", ("ui.win.CharacterSelectScreen.setCurrentCharacter",),
@@ -91,47 +67,14 @@ def by_name(names, wanted):
     return {nm: fi for fi, nm in names.items() if nm in wanted}
 
 
-# The functions the hook calls to change the game (not only reads): their
-# arguments as this build has them must be these, or they are left out (the
-# feature then off, the hook told so) — a game update changing one must
-# never have the hook call it with the wrong arguments.
+# The functions the hook calls (the group's two, which compute and change
+# nothing): their arguments as this build has them must be these, or they
+# are left out — a game update changing one must never have the hook call
+# it with the wrong arguments.
 SIGNATURES = {
-    "ui.comp.$Button.__constructor__": "(ui.comp.Button,String,String,null<bool>,h2d.Object)->void",
-    "ui.UIElement.set_onClick": "(ui.UIElement,()->void)->()->void",
-    "ui.win.EscapeMenu.init": "(ui.win.EscapeMenu)->void",
-    "ui.win.BaseWindow.closeWindow": "(ui.win.BaseWindow,null<bool>)->bool",
-    "h2d.Object.set_visible": "(h2d.Object,bool)->bool",
-    "ui.comp.BaseGauge.set_barWidth": "(ui.comp.BaseGauge,i32)->i32",
-    "ui.comp.BaseGauge.applyColorTo": "(ui.comp.BaseGauge,h2d.Flow,null<i32>)->void",
-    "ui.comp.BaseGauge.set_barHeight": "(ui.comp.BaseGauge,i32)->i32",
-    "h2d.Object.set_filter": "(h2d.Object,h2d.filter.Filter)->h2d.filter.Filter",
-    "ui.comp.BaseGauge.set_text": "(ui.comp.BaseGauge,String)->String",
-    "ui.comp.FmtText.set_text": "(ui.comp.FmtText,String)->String",
-    "h2d.$Bitmap.__constructor__": "(h2d.Bitmap,h2d.Tile,h2d.Object)->void",
-    "ui.$BaseUI.loadTextIcon": "(String)->h2d.Tile",
-    "h2d.$ScaleGrid.__constructor__":
-        "(h2d.ScaleGrid,h2d.Tile,i32,i32,null<i32>,null<i32>,h2d.Object)->void",
-    "h2d.ScaleGrid.set_width": "(h2d.ScaleGrid,f64)->f64",
-    "h2d.$Tile.fromColor": "(i32,null<i32>,null<i32>,null<f64>)->h2d.Tile",
-    "ui.notify.NotifyManager.show": "(ui.notify.NotifyManager,ui.notify.BaseNotify)->void",
-    "st.player.Whispers.onInviteGroup": "(st.player.Whispers,virtual,String,i64,String)->void",
-    "ui.win.BaseDialog.init": "(ui.win.BaseDialog)->void",
-    "h2d.Text.set_textColor": "(h2d.Text,i32)->i32",
     "ent.Unit.get_maxHealth": "(ent.Unit)->f64",
     "ent.Unit.getShield": "(ent.Unit)->f64",
-    "shiro.ui.$DynamicBackground.__constructor__": "(shiro.ui.DynamicBackground,h2d.Tile,h2d.Object)->void",
-    "shiro.ui.DynamicBackground.set_background": "(shiro.ui.DynamicBackground,i32)->i32",
-    "shiro.ui.DynamicBackground.set_backgroundAlpha": "(shiro.ui.DynamicBackground,f64)->f64",
-    "shiro.ui.DynamicBackground.sync": "(shiro.ui.DynamicBackground,h2d.RenderContext)->void",
-    "h2d.ScaleGrid.set_height": "(h2d.ScaleGrid,f64)->f64",
-    "h2d.filter.$Glow.__constructor__":
-        "(h2d.filter.Glow,ref<i32>,ref<f64>,ref<f64>,ref<f64>,ref<f64>,ref<bool>)->void",
 }
-# a nameplate's update, each frame: the closure FoeWidget.initActive binds
-FOE_UPDATE = "(ui.hud.FoeWidget,f64)->void"
-# a player's nameplate's update (HeroWidget), each frame: the closure its
-# init binds (UIElement.bindUpdate)
-HERO_UPDATE = "(ui.hud.HeroWidget,f64)->void"
 
 
 def resolve(code):
@@ -139,22 +82,8 @@ def resolve(code):
     payload = {"anchors": anchors(code)}
     for key, wanted, *_ in TARGETS:
         payload[key] = by_name(names, wanted)
-    # those that change the game: kept only with their arguments as expected
-    by_fn = {v: k for k, v in names.items()}
-    init = by_fn.get("ui.hud.FoeWidget.initActive")
-    hero_init = by_fn.get("ui.hud.HeroWidget.init")
-    types = code.function_types(closures_of={i for i in (init, hero_init) if i is not None})
-    hu = [c for c in (code.closures.get(hero_init) or [])
-          if code.type_str(types.get(c, -1)) == HERO_UPDATE]
-    if len(hu) == 1:
-        payload["hero_update"] = hu[0]
-    else:
-        print("    [!] the players' nameplates' update not found: no options for the allies")
-    upd = (code.closures.get(init) or [None])[0] if init is not None else None
-    if upd is not None and code.type_str(types.get(upd, -1)) == FOE_UPDATE:
-        payload["foe_update"] = upd
-    else:
-        print("    [!] the nameplates' update not found: no targeting options")
+    # those the hook calls: kept only with their arguments as expected
+    types = code.function_types()
     bad = []
     for key, *_ in TARGETS:
         for nm, fi in list(payload[key].items()):
