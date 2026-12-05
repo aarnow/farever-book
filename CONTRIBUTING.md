@@ -57,20 +57,54 @@ look for.
 
 ## Proposing a change
 
-1. Fork the repository and create a branch.
-2. Make one change per pull request, and test it in the game.
-3. Describe what it does and how you tested it.
+**If you are not a collaborator of the repository:**
 
-The app's texts are written in French in the code and translated in
-`meter/web/i18n/en.json`: add the English of every new text.
+1. Fork the repository and create a branch from `main`.
+2. Make one change per pull request, and test it in the game.
+3. Open a pull request to `main`, describing what it does and how you tested
+   it.
+
+**If you are a collaborator** (you were added to the repository), no fork is
+needed:
+
+1. Start from an up-to-date `main`, and create a branch named after what you
+   do, like `fix/minimap-chests` or `feat/quests-filter`:
+   ```
+   git switch main
+   git pull
+   git switch -c fix/minimap-chests
+   ```
+2. Commit, push your branch, then open a pull request to `main`.
+3. Merge it once it is tested in the game. When another collaborator is
+   available, ask them to read it first.
+
+Never push directly to `main`: it is what the next version is built from, so
+it must always work.
+
+**Good to know:**
+
+* The app's texts are written in French in the code and translated in
+  `meter/web/i18n/en.json`: add the English of every new text.
+* Don't commit the files of `analysis_out/` that the app regenerated on your
+  computer: they depend on your version of the game.
+* Commit messages are written in French: what changes, in one short sentence.
 
 ## Releases
 
-Maintainers publish the releases: they raise `VERSION` in `meter/common.py`,
-build the installer with `packaging/build.ps1` (PyInstaller and Inno Setup,
-see the top of the file), and attach it to a GitHub release tagged
-`v<version>`. The app's update button reads the latest release of this
-repository.
+Collaborators publish the releases:
+
+1. Raise `VERSION` in `meter/common.py`: the last number for fixes only
+   (1.22.0 → 1.22.1), the middle one when there is something new (1.22.1 →
+   1.23.0).
+2. Build the installer with `packaging/build.ps1` (PyInstaller and Inno Setup,
+   see the top of the file).
+3. Create a GitHub release tagged `v<version>`, attach
+   `FareverBook-<version>-Setup.exe`, and write its notes like the previous
+   releases: English then French, sections ✨ New, 🔧 Changes, 🗑️ Removed,
+   🐛 Fixes, and the installer's SHA-256 at the end.
+
+The app's update button reads the latest release of this repository: once
+published, every player is offered the new version.
 
 ## License
 

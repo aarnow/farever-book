@@ -63,20 +63,56 @@ ils ne trouvent plus ce qu'ils cherchent.
 
 ## Proposer une modification
 
-1. Forke le dépôt et crée une branche.
-2. Une modification par pull request, testée en jeu.
-3. Décris ce qu'elle fait et comment tu l'as testée.
+**Si tu n'es pas collaborateur du dépôt :**
 
-Les textes de l'application sont écrits en français dans le code et traduits
-dans `meter/web/i18n/en.json` : ajoute l'anglais de chaque nouveau texte.
+1. Forke le dépôt et crée une branche à partir de `main`.
+2. Une modification par pull request, testée en jeu.
+3. Ouvre une pull request vers `main`, en décrivant ce qu'elle fait et comment
+   tu l'as testée.
+
+**Si tu es collaborateur** (tu as été ajouté au dépôt), pas besoin de fork :
+
+1. Pars d'un `main` à jour et crée une branche nommée d'après ce que tu fais,
+   comme `fix/minimap-coffres` ou `feat/filtre-quetes` :
+   ```
+   git switch main
+   git pull
+   git switch -c fix/minimap-coffres
+   ```
+2. Commite, pousse ta branche, puis ouvre une pull request vers `main`.
+3. Fusionne-la une fois testée en jeu. Quand un autre collaborateur est
+   disponible, demande-lui de la relire d'abord.
+
+Ne pousse jamais directement sur `main` : c'est de lui qu'est fabriquée la
+prochaine version, il doit donc toujours fonctionner.
+
+**Bon à savoir :**
+
+* Les textes de l'application sont écrits en français dans le code et traduits
+  dans `meter/web/i18n/en.json` : ajoute l'anglais de chaque nouveau texte.
+* Ne commite pas les fichiers de `analysis_out/` que l'application a
+  régénérés sur ton ordinateur : ils dépendent de ta version du jeu.
+* Les messages de commit sont en français : ce qui change, en une phrase
+  courte.
 
 ## Les versions
 
-Les mainteneurs publient les versions : ils augmentent `VERSION` dans
-`meter/common.py`, fabriquent l'installateur avec `packaging/build.ps1`
-(PyInstaller et Inno Setup, voir le haut du fichier) et le joignent à une
-release GitHub de tag `v<version>`. Le bouton de mise à jour de l'application
-lit la dernière release de ce dépôt.
+Les collaborateurs publient les versions :
+
+1. Augmente `VERSION` dans `meter/common.py` : le dernier chiffre pour des
+   corrections seules (1.22.0 → 1.22.1), celui du milieu quand il y a du
+   nouveau (1.22.1 → 1.23.0).
+2. Fabrique l'installateur avec `packaging/build.ps1` (PyInstaller et Inno
+   Setup, voir le haut du fichier).
+3. Crée une release GitHub de tag `v<version>`, joins-y
+   `FareverBook-<version>-Setup.exe` et rédige ses notes comme les releases
+   précédentes : anglais puis français, sections ✨ Nouveautés,
+   🔧 Modifications, 🗑️ Suppressions, 🐛 Corrections, et le SHA-256 de
+   l'installateur à la fin.
+
+Le bouton de mise à jour de l'application lit la dernière release de ce
+dépôt : dès qu'elle est publiée, chaque joueur se voit proposer la nouvelle
+version.
 
 ## Licence
 
