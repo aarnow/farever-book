@@ -74,12 +74,17 @@ Farever Book is a free, community fan project. It is **neither affiliated
 with nor endorsed by Shiro Games**. Farever and its content belong to Shiro
 Games.
 
-The code is published under the [PolyForm Strict 1.0.0](LICENSE) license: it
-can be read, checked and built, but not redistributed or modified to publish
-another version. Ideas, bugs and questions are welcome in the **issues**. To
-suggest a code change (a *pull request*), you may fork this repository and
-modify your copy for that sole purpose, and you agree that your contribution
-may be included in Farever Book, under its license.
+Farever Book is **open source**, under the [GPL-3.0](LICENSE) license:
+anyone can read, modify and redistribute it, as long as their version stays
+under the same license. The game's content it reads or shows is not covered
+(see [NOTICE.md](NOTICE.md)).
+
+## Contributing
+
+The project is maintained by its community and is looking for people who
+play Farever and know how to code. Ideas, bugs and questions are welcome in
+the **issues**, code changes in the **pull requests**: everything you need to
+get started is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Thanks
 
