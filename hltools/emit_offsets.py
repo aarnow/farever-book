@@ -68,6 +68,7 @@ def hook_layout(code):
         return out
 
     dr = offs("st.skill.DamageResult")
+    di = offs("st.skill.DamageInfo") if "st.skill.DamageInfo" in byname else None
     hd = offs("st.skill.HitData")
     ua = offs("ent.UnitAttributes")
     hero = offs("ent.Hero")
@@ -150,6 +151,16 @@ def hook_layout(code):
         "DamageResult": {k: dr[k][0] for k in
             ["_amount", "affinity", "_critical", "_kill", "_block",
              "blocker", "effect", "baseSkill", "target"]},
+        # Since the patch of 2026-12-03, onInflictDamage and
+        # rpcDisplayHeal__impl receive a st.skill.DamageInfo, no longer a
+        # DamageResult: the skill as its id (a String), target and source as
+        # i64 ids (not pointers), the element as an index.
+        # unitUid: ent.GameObject.__uid (hxbit), which target and source
+        # may be: not measured yet, the hook only logs the comparison.
+        **({"DamageInfo": dict({k: di[k][0] for k in
+            ["skill", "target", "source", "amount", "critical", "attack",
+             "blocker", "affinityIndex"]},
+            unitUid=offs("ent.GameObject")["__uid"][0])} if di else {}),
         # dynVal1-3 (hxbit-replicated) carry most heals' server-computed
         # amount: the only place a client learns what a heal was worth.
         "BaseSkill": {"kind": base["kind"][0], "inf": base["inf"][0],
@@ -158,8 +169,11 @@ def hook_layout(code):
                       "dynVal1": base["dynVal1"][0],
                       "dynVal2": base["dynVal2"][0],
                       "dynVal3": base["dynVal3"][0]},
+        # affinity: the hit's affinity as the client plays it, matched
+        # against the server's number (DamageInfo.affinityIndex)
         "HitData": {"baseSkill": hd["baseSkill"][0],
-                    "step": hd["step"][0]},
+                    "step": hd["step"][0],
+                    "affinity": hd["affinity"][0]},
         "SkillStep": {"index": step["index"][0]},
         # The rest of the heal skills scale off one of the caster's primary
         # attributes (Faith on 17 of them, then Intellect/Strength/Dexterity).
@@ -245,9 +259,19 @@ def hook_layout(code):
                    "duration": status["duration"][0],
                    "removed": status["removed"][0],
                    # who put it there, with which skill (the journals'
-                   # crowd controls; its unit is BaseSkill.owner)
-                   "instigator": status["instigator"][0],
-                   "instigatorSkill": status["instigatorSkill"][0]},
+                   # crowd controls; its unit is BaseSkill.owner). The patch
+                   # of 2026-12-03 replaced `instigator` by serverInstigator
+                   # and weakInstigator, not yet measured: absent, the hook
+                   # leaves crowd controls out of the journals.
+                   # weakInstigator (i64): the applier's id, as hit
+                   # pairing measures it (a status's ticks come from the
+                   # unit carrying it)
+                   **({"weakInstigator": status["weakInstigator"][0]}
+                      if "weakInstigator" in status else {}),
+                   **({"instigator": status["instigator"][0],
+                       "instigatorSkill": status["instigatorSkill"][0]}
+                      if "instigator" in status and "instigatorSkill" in status
+                      else {})},
         # a foe with a summonOwner is a pet (same class as a mob)
         "Foe": {"summonOwner": foe["summonOwner"][0],
                 # a summon that stays (a player's companion): never wild
@@ -424,9 +448,9 @@ TABLES = (
     Table("unit_traits.json", lambda g, o, t: extract_unit_traits(g),
           lambda d: (f"{len(d['spark'])} sparkling, "
                      f"{len(d.get('summonSkills') or {})} summon skills"), PLAIN),
-    Table("names_fr.json", lambda g, o, t: extract_fr_names(g),
+    Table("names_fr.json", lambda g, o, t: resolve_skill_refs(g, extract_fr_names(g)),
           lambda d: ", ".join(f"{len(v)} {k}" for k, v in d.items()), TEXT),
-    Table("names_en.json", lambda g, o, t: extract_en_names(g),
+    Table("names_en.json", lambda g, o, t: resolve_skill_refs(g, extract_en_names(g)),
           lambda d: ", ".join(f"{len(v)} {k}" for k, v in d.items()), TEXT),
     Table("collection.json",
           lambda g, o, t: _module("collection_data").build(
@@ -435,7 +459,8 @@ TABLES = (
           "collection catalogue"),
     Table("talents.json",
           lambda g, o, t: _module("skills_data").build(g, o / "skill_img"),
-          lambda d: f"{len(d['trees'])} trees, {len(d['runes'])} runes",
+          lambda d: (f"{sum(len(v) for v in d['trees'].values())} trees, "
+                     f"{len(d['runes'])} runes"),
           PLAIN, "talent trees"),
     Table("achievements.json",
           lambda g, o, t: _module("achievements_data").build(
@@ -626,6 +651,38 @@ FR_SHEETS = ("ach", "activity", "attribute", "element", "faction",
 # the sheets whose French descriptions the app shows
 FR_DESC = {"ach": ("desc",), "item": ("texts.flavorDesc", "texts.desc"),
            "unit": ("texts.desc",), "skill": ("texts.desc",)}
+
+
+def resolve_skill_refs(game_dir, names):
+    """A status named after another skill ("::ref_name::", "Temps de recharge
+    de ::ref_name::") takes that skill's name, as the game shows it: the
+    skill is data.cdb's texts.refs.ref (ref2 for ::ref2_name::...)."""
+    import re
+    import pak_extract
+    cdb = json.loads(pak_extract.read_entry(Path(game_dir) / "res.light.pak",
+                                            "data.cdb"))
+    refs = {}
+    for ln in next(s for s in cdb["sheets"] if s["name"] == "skill")["lines"]:
+        r = (ln.get("texts") or {}).get("refs")
+        if isinstance(ln.get("id"), str) and isinstance(r, dict):
+            refs[ln["id"]] = r
+    skills = names.get("skill") or {}
+    pat = re.compile(r"::(ref\d*)_name::")
+
+    def name_of(sid, depth=0):
+        txt = skills.get(sid) or ""
+        if depth > 4 or "::" not in txt:
+            return txt
+        def sub(m):
+            ref = (refs.get(sid) or {}).get(m.group(1))
+            got = name_of(ref, depth + 1) if isinstance(ref, str) else ""
+            return got if got and "::" not in got else m.group(0)
+        return pat.sub(sub, txt)
+
+    for sid in list(skills):
+        if "::" in skills[sid]:
+            skills[sid] = name_of(sid)
+    return names
 
 
 def extract_fr_names(game_dir):

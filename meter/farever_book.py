@@ -40,9 +40,8 @@ from i18n import tr
 from winsys import (
     TrayIcon, claim_single_instance, declare_dpi_awareness, display_scale,
     release_instance_lock, watch_for_quit_request)
-from gamedata import _heal_specs
 from combat import (
-    GameUIState, HealSizeEstimator, PartySession, RiftRecorder, WorldSnapshot)
+    GameUIState, PartySession, RiftRecorder, WorldSnapshot)
 from gamelink import GameLink
 from app import App
 
@@ -59,15 +58,13 @@ def main():
     ui_state = GameUIState()
     world = WorldSnapshot()
     rift_rec = RiftRecorder()
-    # outlives encounters: heal size depends on the build, not the pull
-    heal_sizer = HealSizeEstimator(_heal_specs())
 
     # Up before anything that can block (waiting for the game, the hook's
     # memory scan): the way out must exist from the start.
     tray = TrayIcon(request_stop)
     tray.start()
     try:
-        return _run(tray, session, ui_state, world, rift_rec, heal_sizer)
+        return _run(tray, session, ui_state, world, rift_rec)
     finally:
         tray.stop()
         # also covers early returns; unlinking twice is harmless
@@ -89,9 +86,9 @@ def _force_exit(why=None):
     os._exit(0)
 
 
-def _run(tray, session, ui_state, world, rift_rec, heal_sizer):
+def _run(tray, session, ui_state, world, rift_rec):
     """The interface first, the game whenever it turns up."""
-    link = GameLink(session, ui_state, world, rift_rec, heal_sizer)
+    link = GameLink(session, ui_state, world, rift_rec)
     app = App(session, ui_state, world, link=link)
     # from here the app owns shutdown
     _APP["ref"] = app

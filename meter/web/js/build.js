@@ -125,6 +125,22 @@ function buildTalents(o, main) {
     left.appendChild(el('p', 'note', tr('Clic sur un talent : +1 point. Clic droit : −1. Un palier '
       + 's’ouvre avec les points dépensés plus haut dans sa branche (chiffre à gauche).')));
   }
+  // the class's trees (two since the patch of 2026-12-03), in the game's
+  // order: a tab per tree, the one shown highlighted
+  if (o.trees && o.trees.length > 1) {
+    const tabs = el('div', 'btabs');
+    o.trees.forEach((t) => {
+      const b = el('button', 'btab' + (o.tree && o.tree.index === t.i ? ' on' : ''),
+        t.n ? t.t + ' (' + t.n + ')' : t.t);
+      b.type = 'button';
+      b.addEventListener('click', () => {
+        if (o.tree && o.tree.index === t.i) return;
+        notify('build_tree', { index: t.i });
+      });
+      tabs.appendChild(b);
+    });
+    left.appendChild(tabs);
+  }
   if (o.tree) {
     left.appendChild(talentTree(o.tree, true,
       (id, delta) => notify('build_talent', { id: id, delta: delta })));

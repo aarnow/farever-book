@@ -13,7 +13,7 @@ import time
 import zlib
 
 from common import BUILDS_DIR
-from gamedata import _offsets, build_data, talent_data
+from gamedata import _offsets, build_data, class_trees
 from gearstats import EQUIP_SLOTS
 from i18n import tr
 
@@ -174,13 +174,21 @@ def talent_points(b):
     return max(0, int(b["lvl"]) - int(d.get("talentsFrom") or 10) + 1)
 
 
-def tree(b):
-    return (talent_data().get("trees") or {}).get(b["cls"]) or {}
+def _class_talents(b):
+    """{talent: (its entry, its tree's talents)} over every tree of the
+    build's class: the points are spread among all of them."""
+    out = {}
+    for tr_ in class_trees(b["cls"]):
+        talents = tr_.get("talents") or []
+        for t in talents:
+            out[t["s"]] = (t, talents)
+    return out
 
 
 def _tier_ok(ranks, t, talents, tiers):
     """implSetTalentRank: the points in lower tiers of the talent's own
-    branch (and the root) reach the tier's threshold."""
+    branch (and the root) of its own tree (`talents`) reach the tier's
+    threshold."""
     need = tiers[t["tier"]] if t["tier"] < len(tiers) else 0
     have = sum(ranks.get(x["s"], 0) for x in talents
                if x["tier"] < t["tier"]
@@ -190,14 +198,14 @@ def _tier_ok(ranks, t, talents, tiers):
 
 
 def _talents_valid(b, ranks):
-    tree_ = tree(b)
-    talents = tree_.get("talents") or []
+    """The ranks fit: one pool of points for every tree, each talent within
+    its maximum and its tier opened in its own tree."""
+    by = _class_talents(b)
     tiers = build_data().get("tiers") or [0, 1, 2, 4, 8]
     if sum(ranks.values()) > talent_points(b):
         return False
-    by = {t["s"]: t for t in talents}
     for sid, r in ranks.items():
-        t = by.get(sid)
+        t, talents = by.get(sid, (None, None))
         if t is None or r < 0 or r > t["max"]:
             return False
         if r and not _tier_ok(ranks, t, talents, tiers):
@@ -206,13 +214,12 @@ def _talents_valid(b, ranks):
 
 
 def talent_view(b):
-    """The tree with each talent's rank and whether a point can be added or
-    taken back."""
-    tree_ = tree(b)
+    """Every tree's talents with their rank and whether a point can be
+    added or taken back."""
     ranks = {k: int(v) for k, v in (b.get("talents") or {}).items() if v}
     gifts = set(granted_talents(b))
     out = {}
-    for t in tree_.get("talents") or ():
+    for t, _talents in _class_talents(b).values():
         r = ranks.get(t["s"], 0)
         if t["s"] in gifts and not r:
             out[t["s"]] = {"rank": t["max"], "max": t["max"], "add": False,
@@ -289,6 +296,12 @@ def normalize(b):
     a weapon swapped...): what no longer fits is dropped."""
     d = build_data()
     b["cls"] = b.get("cls") if b.get("cls") in CLASSES else "Priest"
+    # the talent tree the editor shows, its place among the class's (the
+    # points themselves go in any of them): the first unless another was
+    # chosen
+    i = b.get("tree")
+    b["tree"] = (i if isinstance(i, int)
+                 and 0 <= i < len(class_trees(b["cls"])) else 0)
     b["lvl"] = max(1, min(int(b.get("lvl") or 1), int(d.get("maxLevel")
                                                          or 25)))
     rar = d.get("rarities") or []
@@ -324,9 +337,9 @@ def normalize(b):
     b["gear"] = gear
     ranks = {k: int(v) for k, v in (b.get("talents") or {}).items() if v}
     while ranks and not _talents_valid(b, ranks):
-        ranks.pop(max(ranks, key=lambda k: next(
-            (t["tier"] for t in tree(b).get("talents") or () if t["s"] == k),
-            99)))                                       # highest tier first
+        by = _class_talents(b)
+        ranks.pop(max(ranks, key=lambda k: by[k][0]["tier"] if k in by
+                      else 99))                         # highest tier first
     b["talents"] = ranks
     opts, slots = skill_options(b)
     sk = b.get("skills") or {}
@@ -421,7 +434,6 @@ def to_profile(b):
         wid = (b["gear"].get(slot) or {}).get("id")
         if wid:
             arsenals[wid] = [s for s in sk.get(group) or () if s]
-    tree_ = tree(b)
     skills = ([s for s in sk.get("class") or () if s] + passives(b)
               + granted_talents(b))
     return {"n": b.get("name"), "k": b["cls"], "lvl": b["lvl"], "me": False,
@@ -432,8 +444,7 @@ def to_profile(b):
                              + list(sk.get("arsenal") or []) if s],
             "arsenals": arsenals, "skills": skills, "statuses": [],
             "masteries": list((b.get("runes") or {}).values()),
-            "prayers": [],
-            "root": tree_.get("root")}
+            "prayers": []}
 
 
 def from_profile(prof, name):

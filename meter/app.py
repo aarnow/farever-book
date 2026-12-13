@@ -1447,7 +1447,9 @@ class App:
                 for r in out:
                     a, b = r.pop("_w")
                     r["f"], r["f2"] = round(a / top, 4), round(b / top, 4)
-            return out[:MAX_SKILL_ROWS]
+            # every source: the detail shows them all (the tooltip keeps
+            # its top few)
+            return out
 
         el = sorted(fp.elements.items(), key=lambda kv: -kv[1][1])
         return {"k": "detail", "id": "detail", "name": fp.name,

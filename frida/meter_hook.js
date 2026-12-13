@@ -213,6 +213,13 @@ let localHero = null;
 let localName = null;
 let pickedHero = null;      // {id, name}: the character picked on the select screen
 let partyNames = {};      // set of names in the local player's group (incl. self)
+// The group's members as the HUD's group bar shows them (groupTick): the
+// party too, where Player.group's proxy (readParty, its offsets fixed by
+// hand) may read nothing.
+let groupBarNames = {};
+function inParty(name) {
+    return !!name && (partyNames[name] === 1 || groupBarNames[name] === 1);
+}
 const heroByName = {};    // name -> {ptr: ent.Hero*, t: last-seen ms} (from hits)
 
 function inCombat(hero) {
@@ -1261,6 +1268,14 @@ function groupTick() {
         const sig = JSON.stringify(out);
         if (sig !== groupSent) {
             groupSent = sig;
+            const names = {};
+            out.forEach(function (m) { if (m.name) names[m.name] = 1; });
+            const changed = JSON.stringify(Object.keys(names).sort())
+                !== JSON.stringify(Object.keys(groupBarNames).sort());
+            groupBarNames = names;
+            if (changed)
+                log("group bar: " + out.length + " member(s); Player.group read "
+                    + Object.keys(partyNames).length + " name(s) (self included)");
             send({ kind: "group", m: out });
         }
     } catch (e) {}
@@ -1622,7 +1637,8 @@ function characterTick() {
             rosterDue = false;
             send({ kind: "roster", players: players.map(function (p) {
                 return { n: p.n, k: p.k, lvl: p.lvl, me: p.me };
-            }), party: Object.keys(partyNames) });
+            }), party: Object.keys(Object.assign({}, partyNames,
+                                                 groupBarNames)) });
         }
         if (analyzeWanted !== null) {
             const want = analyzeWanted;
@@ -2041,12 +2057,37 @@ function main() {
     const fi = DATA.combat_targets["ent.Unit.onInflictDamage"];
     const daddr = base.add(fi * 8).readPointer();
     const DR = OFF.DamageResult, BS = OFF.BaseSkill;
+    // Since the patch of 2026-12-03 the hooks receive a st.skill.DamageInfo,
+    // which the server sends without its skill (left out of the message):
+    // source is the dealer's id (GameObject.__uid), target 0, the unit hit
+    // being the call's own. The skill comes from the hit the client played
+    // (see clientReceiveHit below). The status holder and a heal's caster
+    // are left out.
+    const DI = OFF.DamageInfo || null;
     // the unit a hit landed on (st.skill.DamageResult.target): the dungeon
     // journal's "on whom"; absent from older offsets
-    const DR_TARGET = OFF.DamageResult.target;
+    const DR_TARGET = DI ? null : OFF.DamageResult.target;
+
+    // the common hit fields of a st.skill.DamageInfo*
+    function readInfo(di) {
+        const skill = hlStr(di.add(DI.skill).readPointer());
+        return {
+            amount: di.add(DI.amount).readDouble(),
+            skill: skill || "?",
+            name: "",
+            element: "?",
+            // the affinity as an index into data.cdb's sheet (its position
+            // + 1, 0 for none): the host names it
+            ei: di.add(DI.affinityIndex).readS32(),
+            crit: di.add(DI.critical).readU8() ? 1 : 0,
+            kill: 0,
+        };
+    }
+
 
     // the common hit fields of a st.skill.DamageResult*
     function readResult(dr) {
+        if (DI) return readInfo(dr);
         const amount = dr.add(DR._amount).readDouble();
         let skill = null, sname = "";
         const bs = dr.add(DR.baseSkill).readPointer();
@@ -2082,7 +2123,7 @@ function main() {
     function heroIdent(hero) {
         const name = hlStr(hero.add(OFF.Hero.name).readPointer());
         const is_me = (localHero && hero.equals(localHero)) ? 1 : 0;
-        const in_party = (is_me || partyNames[name] === 1) ? 1 : 0;
+        const in_party = (is_me || inParty(name)) ? 1 : 0;
         if (name) heroByName[name] = { ptr: hero, t: Date.now() };
         return { player: name || "?", is_me: is_me, in_party: in_party };
     }
@@ -2133,6 +2174,7 @@ function main() {
     // re-attribution is logged once.
     const reattrSeen = {};
     function statusHolderOf(dr) {
+        if (DI) return null;            // no BaseSkill pointer in a DamageInfo
         try {
             const bs = dr.add(DR.baseSkill).readPointer();
             if (!bs || bs.isNull() || BS.owner == null) return null;
@@ -2153,57 +2195,298 @@ function main() {
         } catch (e) { return null; }
     }
 
-    Interceptor.attach(daddr, {
-        onEnter() {
-            try {
-                const dealer = this.context.rcx;
-                const dr = this.context.rdx;
-                // players and their summons; a mob's hit only when it lands
-                // on a player (sent apart: "taken", the dungeon journal's)
-                let attributeTo = dealer, pet = "";
-                if (typeName(dealer) !== "ent.Hero") {
-                    const owner = summonOwnerOf(dealer);
-                    if (!owner) {
-                        const victim = hitTarget(dr);
-                        if (!victim || typeName(victim) !== "ent.Hero") return;
-                        const t = readResult(dr);
-                        if (!(t.amount > 0)) return;
-                        t.src = petKind(dealer);
-                        send(Object.assign({ kind: "taken" }, heroIdent(victim), t));
-                        return;
-                    }
-                    attributeTo = owner;
-                    pet = petKind(dealer);
-                }
-                const r = readResult(dr);
-                if (!(r.amount > 0)) return;
-                if (pet) r.pet = pet;
-                // on whom: a player's name, else the unit's kind
-                const tg = hitTarget(dr);
-                if (tg) {
-                    if (typeName(tg) === "ent.Hero") r.to = heroIdent(tg).player;
-                    else r.tk = petKind(tg);
-                }
-                // hero-dealt hits only; summons are already resolved
-                if (!pet) {
-                    const holder = statusHolderOf(dr);
-                    if (holder && !holder.equals(attributeTo)) {
-                        const sig = r.skill + "|" + (hlStr(attributeTo.add(
-                            OFF.Hero.name).readPointer()) || "?");
-                        if (!reattrSeen[sig]) {
-                            reattrSeen[sig] = 1;
-                            log("re-attributing " + r.skill + " off "
-                                + sig.split("|")[1] + " to the status holder "
-                                + "(measured: Swarmstrike Accord)");
-                        }
-                        attributeTo = holder;
-                    }
-                }
-                const who = heroIdent(attributeTo);
-                send(Object.assign({ kind: "hit" }, who, r));
-            } catch (e) {}
+    // One hit: dealer and victim as unit pointers (victim null when unknown).
+    // Players and their summons; a mob's hit only when it lands on a player
+    // (sent apart: "taken", the dungeon journal's).
+    // pre: the hit's fields already read (a held number: its DamageInfo may
+    // be gone by then), else read from dr.
+    function handleHit(dealer, dr, victim, played, pre) {
+        let attributeTo = dealer, pet = "";
+        if (typeName(dealer) !== "ent.Hero") {
+            const owner = summonOwnerOf(dealer);
+            if (!owner) {
+                if (!victim || typeName(victim) !== "ent.Hero") return;
+                const t = Object.assign({}, pre || readResult(dr));
+                if (!(t.amount > 0)) return;
+                if (played) { t.skill = played.skill; t.name = played.name; }
+                t.src = petKind(dealer);
+                send(Object.assign({ kind: "taken" }, heroIdent(victim), t));
+                return;
+            }
+            attributeTo = owner;
+            pet = petKind(dealer);
         }
-    });
+        const r = Object.assign({}, pre || readResult(dr));
+        if (!(r.amount > 0)) return;
+        if (played) { r.skill = played.skill; r.name = played.name; }
+        if (pet) r.pet = pet;
+        // on whom: a player's name, else the unit's kind
+        if (victim) {
+            if (typeName(victim) === "ent.Hero") r.to = heroIdent(victim).player;
+            else r.tk = petKind(victim);
+        }
+        // hero-dealt hits only; summons are already resolved
+        if (!pet) {
+            const holder = statusHolderOf(dr);
+            if (holder && !holder.equals(attributeTo)) {
+                const sig = r.skill + "|" + (hlStr(attributeTo.add(
+                    OFF.Hero.name).readPointer()) || "?");
+                if (!reattrSeen[sig]) {
+                    reattrSeen[sig] = 1;
+                    log("re-attributing " + r.skill + " off "
+                        + sig.split("|")[1] + " to the status holder "
+                        + "(measured: Swarmstrike Accord)");
+                }
+                attributeTo = holder;
+            }
+        }
+        const who = heroIdent(attributeTo);
+        send(Object.assign({ kind: "hit" }, who, r));
+    }
+
+
+    // ---- units by id (DamageInfo.source / .target) ----
+    // The units the client holds (GameLayer.units) by their hxbit __uid,
+    // rebuilt on a miss at most every 250 ms. A cached pointer is checked
+    // again (its uid read back) before use: a freed unit is never trusted.
+    let uidMap = {}, uidBuilt = 0;
+    function readUid(u) { return u.add(DI.unitUid).readS64().toString(); }
+    function unitByUid(id) {
+        if (id === "0") return null;
+        const hit = uidMap[id];
+        if (hit) {
+            try { if (readUid(hit) === id) return hit; } catch (e) {}
+            delete uidMap[id];
+        }
+        const now = Date.now();
+        if (now - uidBuilt < 250 || !localHero || localHero.isNull()) return null;
+        uidBuilt = now;
+        uidMap = {};
+        try {
+            const layer = localHero.add(OFF.Hero.layer).readPointer();
+            const arr = layer.add(OFF.GameLayer.units).readPointer();
+            const n = arr.add(OFF.ArrayObj.length).readS32();
+            const data = arr.add(OFF.ArrayObj.array).readPointer();
+            for (let i = 0; i < n && i < 4000; i++) {
+                const u = data.add(OFF.ArrayObj.data + i * 8).readPointer();
+                if (u && !u.isNull()) uidMap[readUid(u)] = u;
+            }
+        } catch (e) {}
+        return uidMap[id] || null;
+    }
+
+    const PAIR_MS = 1500;
+    const playedHits = {};          // "unit uid|owner uid" -> [{t, skill, name}]
+    let paired = 0, unpaired = 0, pairLogged = false;
+    let playedN = 0, playedAff = 0;     // hits played, those with an affinity
+    function countPair(ok) {
+        if (ok) paired++; else unpaired++;
+        if (!pairLogged && paired + unpaired >= 100) {
+            pairLogged = true;
+            log("hit skills: " + paired + " of the first 100 hits paired with "
+                + "their skill, " + unpaired + " left unknown; "
+                + playedAff + " of " + playedN + " played hits had an affinity");
+        }
+    }
+    // A number with no played hit waiting is held HOLD_MS: some hits are
+    // played after their number (measured 2026-12-10: a status's, Appetit
+    // ardent's after a pause, 0-5 ms later). Its fields are read at once;
+    // the hit played meanwhile pairs with it instead of waiting, where a
+    // later number would have taken it. None comes: sent with no skill.
+    const HOLD_MS = 250;
+    const heldNums = {};            // key -> [{t, dealer, victim, r}]
+    function holdNumber(key, dealer, victim, r, heal) {
+        (heldNums[key] || (heldNums[key] = [])).push(
+            { t: Date.now(), dealer: dealer, victim: victim, r: r, heal: !!heal });
+    }
+    // The unpaired hits, logged (a few per session): what came just before
+    // tells which skill the client never plays.
+    // the last hits played, any unit: [{t, skill, unit uid, unit kind, by}]
+    const recentPlayed = [];
+    let unknownLogged = 0;
+    function logUnknown(key, h) {
+        if (unknownLogged >= 40) return;
+        unknownLogged++;
+        try {
+            const unit = key.split("|")[0], by = key.split("|")[1];
+            const near = recentPlayed.filter(function (e) {
+                return e.by === by && e.t >= h.t - 1500 && e.t <= h.t + HOLD_MS;
+            }).map(function (e) {
+                return e.skill + " " + (e.t - h.t) + "ms on "
+                    + (e.unit === unit ? "SAME UNIT" : e.kind);
+            });
+            log("unknown hit: " + h.r.amount + (h.r.crit ? " (crit)" : "")
+                + " " + h.r.ei + " on " + (h.victim ? petKind(h.victim) || typeName(h.victim) : "?")
+                + "; its dealer played: [" + near.join(" | ") + "]");
+        } catch (e) { log("unknown hit log failed: " + e); }
+    }
+    // A number's affinity by name (DamageInfo.affinityIndex: its position
+    // in data.cdb's sheet + 1), null when unknown.
+    const AFF_NAMES = (typeof AFFINITIES !== "undefined") ? AFFINITIES : [];
+    function affName(ei) {
+        return (ei >= 1 && ei <= AFF_NAMES.length) ? AFF_NAMES[ei - 1] : null;
+    }
+    // Which of the queued entries goes with a hit of affinity `aff`: the
+    // oldest of that affinity, else the oldest whose affinity is unknown,
+    // else the oldest. Two hits landing together (an attack and its Seal of
+    // Wrath's bonus, measured 2026-12-10) may have their numbers come in
+    // either order: by order alone, the attack's physical number took the
+    // Seal's name.
+    function pickByAffinity(q, aff, affOf) {
+        if (!aff) return 0;
+        let blank = -1;
+        for (let i = 0; i < q.length; i++) {
+            const a = affOf(q[i]);
+            if (a === aff) return i;
+            if (!a && blank < 0) blank = i;
+        }
+        return blank >= 0 ? blank : 0;
+    }
+    function releaseHeld(key, played) {
+        const q = heldNums[key];
+        if (!q || !q.length) return false;
+        const i = played ? pickByAffinity(q, played.aff, function (h) {
+            return affName(h.r.ei);
+        }) : 0;
+        const h = q.splice(i, 1)[0];
+        if (!q.length) delete heldNums[key];
+        if (h.heal) {
+            try { handleHealNum(h.dealer, h.victim, played, h.r); } catch (e) {}
+            return true;
+        }
+        countPair(!!played);
+        if (!played) logUnknown(key, h);
+        try { handleHit(h.dealer, null, h.victim, played, h.r); } catch (e) {}
+        return true;
+    }
+    every(function () {
+        const now = Date.now();
+        for (const k in heldNums) {
+            while (heldNums[k] && heldNums[k].length
+                   && now - heldNums[k][0].t > HOLD_MS)
+                releaseHeld(k, null);
+        }
+    }, 50);
+    function takePlayed(key, ei) {
+        const q = playedHits[key];
+        const now = Date.now();
+        while (q && q.length && now - q[0].t > PAIR_MS) q.shift();
+        const got = (q && q.length)
+            ? q.splice(pickByAffinity(q, affName(ei), function (e) {
+                  return e.aff;
+              }), 1)[0]
+            : null;
+        if (q && !q.length) delete playedHits[key];
+        if (got) countPair(true);
+        return got;
+    }
+    // stale queues (a unit that died, a hit the server refused)
+    every(function () {
+        const now = Date.now();
+        for (const k in playedHits) {
+            const q = playedHits[k];
+            while (q.length && now - q[0].t > PAIR_MS) q.shift();
+            if (!q.length) delete playedHits[k];
+        }
+    }, 5000);
+
+    const ddFi = DI ? DATA.combat_targets["ent.Unit.rpcDisplayDamage__impl"] : null;
+    if (DI && ddFi != null) {
+        // Since the patch of 2026-12-03 the client no longer runs
+        // onInflictDamage (measured: not one call in a fight); the server
+        // sends each hit's number through rpcDisplayDamage. The dealer is
+        // found by DamageInfo.source among the units around: not found, the
+        // hit is left out, never guessed.
+        Interceptor.attach(base.add(ddFi * 8).readPointer(), {
+            onEnter() {
+                try {
+                    const self = this.context.rcx;
+                    const info = this.context.rdx;
+                    const src = info.add(DI.source).readS64().toString();
+                    const tgt = info.add(DI.target).readS64().toString();
+                    const dealer = unitByUid(src);
+                    // measured: target is 0 and the call runs on the unit
+                    // hit (an ent.Foe under the hero's blows)
+                    const victim = tgt === "0" ? self : unitByUid(tgt);
+                    if (!dealer) return;
+                    const key = readUid(self) + "|" + src;
+                    const played = takePlayed(
+                        key, info.add(DI.affinityIndex).readS32());
+                    if (played) handleHit(dealer, info, victim, played);
+                    else holdNumber(key, dealer, victim, readResult(info));
+                } catch (e) {}
+            }
+        });
+        log("meter: hits read from rpcDisplayDamage (DamageInfo)");
+        // The skill, which a DamageInfo no longer carries (the server leaves
+        // it out of the message): the client plays each hit first
+        // (clientReceiveHit: its HitData has the skill), and the server's
+        // number follows on the same unit from the same dealer, in the same
+        // order (measured 2026-12-10: under 1 s, mostly under 250 ms). Played hits wait per
+        // (unit hit, skill owner); a number takes the oldest under PAIR_MS.
+        // None waiting (a damage over time...): the hit stays "?", never
+        // given another's skill.
+        const crFi = DATA.combat_targets["ent.Unit.clientReceiveHit"];
+        if (crFi != null && OFF.HitData) {
+            Interceptor.attach(base.add(crFi * 8).readPointer(), {
+                onEnter() {
+                    try {
+                        const self = this.context.rcx, hd = this.context.rdx;
+                        const bs = hd.add(OFF.HitData.baseSkill).readPointer();
+                        if (!bs || bs.isNull() || BS.owner == null) return;
+                        const o = bs.add(BS.owner).readPointer();
+                        if (!o || o.isNull()) return;
+                        const skill = hlStr(bs.add(BS.kind).readPointer());
+                        if (!skill) return;
+                        let by = readUid(o);
+                        // a status ticking on the unit that carries it: its
+                        // owner is that unit; who applied it is
+                        // Status.weakInstigator, the applier's id (measured
+                        // 2026-12-10: the hero's own on its damage over time)
+                        if (o.equals(self) && STO && STO.weakInstigator != null
+                                && typeName(bs) === "st.skill.Status") {
+                            const inst = bs.add(STO.weakInstigator).readS64().toString();
+                            if (inst !== "0") by = inst;
+                        }
+                        const key = readUid(self) + "|" + by;
+                        // its affinity (HitData.affinity), to match it with
+                        // its number when two hits land together
+                        let aff = null;
+                        if (OFF.HitData.affinity != null) {
+                            const ap = hd.add(OFF.HitData.affinity).readPointer();
+                            if (ap && !ap.isNull()) aff = hlStr(ap) || null;
+                        }
+                        playedN++;
+                        if (aff) playedAff++;
+                        const played = { t: Date.now(), skill: skill, aff: aff,
+                                         name: skillDisplayName(bs, skill) };
+                        recentPlayed.push({ t: played.t, skill: skill, by: by,
+                                            unit: readUid(self),
+                                            kind: petKind(self) || typeName(self) });
+                        if (recentPlayed.length > 200) recentPlayed.shift();
+                        // its number came first and is being held
+                        if (releaseHeld(key, played)) return;
+                        const q = playedHits[key] || (playedHits[key] = []);
+                        if (q.length < 64) q.push(played);
+                    } catch (e) {}
+                }
+            });
+        } else {
+            log("!! clientReceiveHit missing from the targets: every hit's "
+                + "skill stays unknown (re-run hltools/build_targets.py)");
+        }
+    } else {
+        Interceptor.attach(daddr, {
+            onEnter() {
+                try {
+                    const dr = this.context.rdx;
+                    handleHit(this.context.rcx, dr, hitTarget(dr));
+                } catch (e) {}
+            }
+        });
+        if (DI) log("!! rpcDisplayDamage missing from the targets: no hits "
+                    + "(re-run hltools/build_targets.py)");
+    }
 
     // ---- crowd controls ----
     // A status coming to life on a unit (st.skill.Status.init, the client's
@@ -2225,7 +2508,9 @@ function main() {
         if (owner) return { hero: heroIdent(owner), pet: petKind(u) };
         return { kind: petKind(u) };
     }
-    if (stFi != null && STO && OFF.Status.instigator != null) {
+    // read through STO: the app's data check requires every offset the hook
+    // names in full, and instigator is gone since the patch of 2026-12-03.
+    if (stFi != null && STO && STO.instigator != null) {
         Interceptor.attach(base.add(stFi * 8).readPointer(), {
             onEnter() {
                 try {
@@ -2288,272 +2573,65 @@ function main() {
     }
 
     // ---- healing ----
-    // A client never sees heal amounts: measured 2026-08-03, only
-    // ent.Unit.playHitHealFX fires client-side and its HitData.amount reads 0.
-    // So healing comes from what is replicated:
-    //   * playHitHealFX(target=rcx, hitData=rdx): the heal event (skill, healer)
-    //   * UnitAttributes.set_health(attrs=rcx, v): a health rise = what landed
-    // Every FX is emitted once, `landed` = its rise or 0 (a heal on a full
-    // target still counts); the host estimates amount and overheal.
-    // FX-less rises in combat are regen; out-of-combat rises and spawns (old
-    // health 0) are dropped.
-    function skillOwnerIdent(bs) {
-        const owner = bs.add(OFF.BaseSkill.owner).readPointer();
-        if (typeName(owner) === "ent.Hero") return heroIdent(owner);
-        const pl = bs.add(OFF.BaseSkill.ownerPlayer).readPointer();
-        if (typeName(pl) === "st.Player") {
-            const nm = hlStr(pl.add(OFF.Player.name).readPointer());
-            if (nm) {
-                const is_me = pl.add(OFF.Player.isMe).readU8() ? 1 : 0;
-                return { player: nm, is_me: is_me,
-                         in_party: (is_me || partyNames[nm] === 1) ? 1 : 0 };
-            }
+    // Only the heals whose number the server sends (rpcDisplayHeal, the
+    // number shown over the target): measured 2026-12-10, the server sends
+    // each player their own, as with the hits. Nothing is reconstructed (no
+    // heal effect matched to a health rise, no size computed): a heal the
+    // client is not told the size of is not counted. Its skill is paired
+    // like a hit's, from the hit the client played (clientReceiveHit).
+    function handleHealNum(dealer, victim, played, r) {
+        let healer = dealer;
+        if (typeName(dealer) !== "ent.Hero") {
+            const owner = summonOwnerOf(dealer);
+            if (!owner) return;             // a monster's heal
+            healer = owner;
         }
-        return null;
+        if (!(r.amount > 0)) return;
+        const ev = { kind: "heal", skill: played ? played.skill : "?",
+                     name: played ? played.name : "", amount: r.amount,
+                     crit: r.crit ? 1 : 0,
+                     self: (victim && healer.equals(victim)) ? 1 : 0 };
+        if (victim) {
+            if (typeName(victim) === "ent.Hero") ev.to = heroIdent(victim).player;
+            else ev.tk = petKind(victim);
+        }
+        send(Object.assign(ev, heroIdent(healer)));
     }
 
-    const fxFi = DATA.combat_targets["ent.Unit.playHitHealFX"];
-    // the heal's own number, shown over the target (measured in the code:
-    // the server's rpcDisplayHeal carries the heal's DamageResult, its
-    // _amount the heal's size, overheal included)
     const dhFi = DATA.combat_targets["ent.Unit.rpcDisplayHeal__impl"];
-    const shFi = DATA.combat_targets["ent.UnitAttributes.set_health"];
-    const UA = OFF.UnitAttributes, HD = OFF.HitData;
-    if (fxFi == null || shFi == null || !UA || !HD || OFF.BaseSkill.owner == null) {
-        log("heal data missing (playHitHealFX/set_health findex or offsets); "
-            + "healing capture disabled — re-run hltools/build_targets.py "
-            + "and hltools/emit_offsets.py");
+    if (DI && dhFi != null) {
+        let healLogged = false;
+        Interceptor.attach(base.add(dhFi * 8).readPointer(), {
+            onEnter() {
+                try {
+                    const self = this.context.rcx;
+                    const info = this.context.rdx;
+                    // the healer: DamageInfo.source, else the call's i64
+                    let src = info.add(DI.source).readS64().toString();
+                    const arg = this.context.r8.toString();
+                    const tgt = info.add(DI.target).readS64().toString();
+                    if (!healLogged) {
+                        healLogged = true;
+                        log("heal number: source " + (src !== "0" ? "set" : "0")
+                            + ", target " + (tgt !== "0" ? "set" : "0")
+                            + ", i64 arg " + (arg === src ? "= source" : arg));
+                    }
+                    if (src === "0") src = arg;
+                    const dealer = unitByUid(src);
+                    if (!dealer) return;
+                    const victim = tgt === "0" ? self : unitByUid(tgt);
+                    const r = readInfo(info);
+                    const key = readUid(self) + "|" + src;
+                    const played = takePlayed(key, r.ei);
+                    if (played) handleHealNum(dealer, victim, played, r);
+                    else holdNumber(key, dealer, victim, r, true);
+                } catch (e) {}
+            }
+        });
+        log("meter: heals read from rpcDisplayHeal (DamageInfo)");
     } else {
-        // target unit ptr -> queue of heal FX awaiting a health rise (a queue:
-        // two healers can hit the same target within the window)
-        const pendingHealFx = {};
-        const HEAL_MATCH_MS = 1500;   // how long an FX waits for its rise
-        const HEAL_QUEUE_MAX = 32;    // a HoT storm must not grow without bound
-
-        // `est`: the host may estimate the size (FX heals, where `landed` may
-        // be capped). Regen is not estimable: it is only ever the rise itself.
-        function emitHeal(fx, landed, estimable) {
-            const ev = { kind: "heal", skill: fx.skill, name: fx.name,
-                         amount: landed, landed: landed,
-                         est: estimable ? 1 : 0, self: fx.slf ? 1 : 0,
-                         to: fx.to || "",
-                         step: fx.step, dyn: fx.dyn, atb: fx.atb };
-            if (fx.size != null) ev.size = fx.size;
-            if (fx.crit) ev.crit = 1;
-            send(Object.assign(ev, fx.who));
-        }
-
-        // The heal formula's inputs (replicated dynVal1-3, caster attributes);
-        // the host computes against analysis_out/heal_specs.json.
-        function healInputs(bs, hitData, fx) {
-            try {
-                const B2 = OFF.BaseSkill;
-                if (B2.dynVal1 != null) {
-                    fx.dyn = [bs.add(B2.dynVal1).readDouble(),
-                              bs.add(B2.dynVal2).readDouble(),
-                              bs.add(B2.dynVal3).readDouble()];
-                }
-                // the spec is per step (Sword_Swarm_Combo heals from several)
-                if (HD.step != null && OFF.SkillStep) {
-                    const st = hitData.add(HD.step).readPointer();
-                    if (st && !st.isNull())
-                        fx.step = st.add(OFF.SkillStep.index).readS32();
-                }
-                // for a totem/summon these are its stats, not the summoner's
-                // (accepted: the landed-heal fallback covers them)
-                const owner = bs.add(OFF.BaseSkill.owner).readPointer();
-                if (owner && !owner.isNull() && OFF.Unit.attr != null) {
-                    const at = owner.add(OFF.Unit.attr).readPointer();
-                    if (at && !at.isNull() && at.compare(ptr("0x10000")) > 0) {
-                        fx.atb = {
-                            Faith: at.add(UA.faith).readDouble(),
-                            Intellect: at.add(UA.intellect).readDouble(),
-                            Strength: at.add(UA.strength).readDouble(),
-                            Dexterity: at.add(UA.dexterity).readDouble(),
-                        };
-                    }
-                }
-            } catch (e) {}
-        }
-
-        // Self-heal: owner pointer is the target, or (totem/summon) the
-        // healer's name is the target's.
-        function isSelfHeal(bs, target, who) {
-            try {
-                const owner = bs.add(OFF.BaseSkill.owner).readPointer();
-                if (owner && !owner.isNull() && owner.equals(target)) return 1;
-                const tn = hlStr(target.add(OFF.Hero.name).readPointer());
-                return (tn && who.player === tn) ? 1 : 0;
-            } catch (e) { return 0; }
-        }
-
-        // The heals' shown numbers (rpcDisplayHeal), per target, waiting for
-        // their FX; and the heals matched to their rise, held a moment for
-        // their number (the RPC and the FX come in either order).
-        const shownHeals = {};
-        const readyHeals = [];
-        const SHOWN_MS = 2000, READY_MS = 200;
-
-        function takeShown(key, skill) {
-            const q = shownHeals[key];
-            if (!q) return null;
-            const now = Date.now();
-            for (let i = 0; i < q.length; i++) {
-                if (now - q[i].t > SHOWN_MS) continue;
-                if (skill == null || q[i].skill === skill) return q.splice(i, 1)[0];
-            }
-            return null;
-        }
-
-        function claimShown(fx) {
-            if (fx.size != null) return;
-            const sh = takeShown(fx.key, fx.skill);
-            if (sh) { fx.size = sh.amount; fx.crit = sh.crit; }
-        }
-
-        function finish(fx, landed) {
-            claimShown(fx);
-            readyHeals.push({ fx: fx, landed: landed, at: Date.now() });
-        }
-
-        function flushExpired(q, now) {
-            // no rise within the window: landed 0
-            while (q.length && now - q[0].t > HEAL_MATCH_MS) finish(q.shift(), 0);
-        }
-
-        every(function () {
-            const now = Date.now();
-            for (const k in pendingHealFx) {
-                flushExpired(pendingHealFx[k], now);
-                if (!pendingHealFx[k].length) delete pendingHealFx[k];
-            }
-            while (readyHeals.length && now - readyHeals[0].at > READY_MS) {
-                const r = readyHeals.shift();
-                claimShown(r.fx);
-                emitHeal(r.fx, r.landed, true);
-            }
-            // a number no FX claimed: a heal of its own (on a full target)
-            for (const k in shownHeals) {
-                const q = shownHeals[k];
-                while (q.length && now - q[0].t > SHOWN_MS) {
-                    const sh = q.shift();
-                    emitHeal({ who: sh.who, skill: sh.skill, name: sh.name,
-                               slf: sh.slf, to: sh.to, size: sh.amount,
-                               crit: sh.crit }, 0, true);
-                }
-                if (!q.length) delete shownHeals[k];
-            }
-        }, 100);
-
-        if (dhFi != null) {
-            Interceptor.attach(base.add(dhFi * 8).readPointer(), {
-                onEnter() {
-                    try {
-                        const dr = this.context.rdx;
-                        const target = hitTarget(dr) || this.context.rcx;
-                        if (typeName(target) !== "ent.Hero") return;
-                        const r = readResult(dr);
-                        if (!(r.amount > 0)) return;
-                        const bs = dr.add(DR.baseSkill).readPointer();
-                        if (!bs || bs.isNull()) return;
-                        const who = skillOwnerIdent(bs);
-                        if (!who) return;
-                        const key = target.toString();
-                        // its FX first: waiting for its rise, or held
-                        const q = pendingHealFx[key] || [];
-                        for (let i = 0; i < q.length; i++) {
-                            if (q[i].skill === r.skill && q[i].size == null) {
-                                q[i].size = r.amount; q[i].crit = r.crit;
-                                return;
-                            }
-                        }
-                        for (let i = 0; i < readyHeals.length; i++) {
-                            const f = readyHeals[i].fx;
-                            if (f.key === key && f.skill === r.skill && f.size == null) {
-                                f.size = r.amount; f.crit = r.crit;
-                                return;
-                            }
-                        }
-                        (shownHeals[key] || (shownHeals[key] = [])).push({
-                            t: Date.now(), skill: r.skill, name: r.name,
-                            amount: r.amount, crit: r.crit, who: who,
-                            slf: isSelfHeal(bs, target, who),
-                            to: heroIdent(target).player });
-                    } catch (e) {}
-                }
-            });
-        } else {
-            log("rpcDisplayHeal missing from the targets: heal sizes stay "
-                + "estimated (re-run hltools/build_targets.py)");
-        }
-
-        Interceptor.attach(base.add(fxFi * 8).readPointer(), {
-            onEnter() {
-                try {
-                    const c = this.context;
-                    const target = c.rcx;
-                    if (typeName(target) !== "ent.Hero") return;
-                    if (typeName(c.rdx) !== "st.skill.HitData") return;
-                    const bs = c.rdx.add(HD.baseSkill).readPointer();
-                    if (!bs || bs.isNull()) return;
-                    const who = skillOwnerIdent(bs);
-                    if (!who) return;
-                    const skill = hlStr(bs.add(BS.kind).readPointer()) || "?";
-                    const key = target.toString();
-                    const q = pendingHealFx[key] || (pendingHealFx[key] = []);
-                    if (q.length >= HEAL_QUEUE_MAX) emitHeal(q.shift(), 0, true);
-                    const fx = { t: Date.now(), who: who, skill: skill, key: key,
-                                 slf: isSelfHeal(bs, target, who),
-                                 to: heroIdent(target).player,
-                                 name: skill !== "?" ? skillDisplayName(bs, skill) : "" };
-                    // read now: by flush time the skill may be re-cast or freed
-                    healInputs(bs, c.rdx, fx);
-                    q.push(fx);
-                } catch (e) {}
-            }
-        });
-
-        Interceptor.attach(base.add(shFi * 8).readPointer(), {
-            onEnter() {
-                this.attrs = this.context.rcx;
-                try { this.oldHp = this.attrs.add(UA.health).readDouble(); }
-                catch (e) { this.oldHp = null; }
-            },
-            onLeave() {
-                try {
-                    // old <= 0 => spawn/initial replication, not a heal
-                    if (this.oldHp === null || !(this.oldHp > 0)) return;
-                    const nv = this.attrs.add(UA.health).readDouble();
-                    const delta = nv - this.oldHp;
-                    if (!(delta > 0)) return;
-                    const unit = this.attrs.add(UA.unit).readPointer();
-                    if (typeName(unit) !== "ent.Hero") return;
-                    const key = unit.toString();
-                    const q = pendingHealFx[key];
-                    let fx = null;
-                    if (q) {
-                        // expired FX can't own this rise; take the oldest survivor
-                        flushExpired(q, Date.now());
-                        if (q.length) fx = q.shift();
-                        if (!q.length) delete pendingHealFx[key];
-                    }
-                    if (fx) { finish(fx, delta); return; }
-                    // FX-less rise with a heal's number shown: that heal
-                    const sh = takeShown(key, null);
-                    if (sh) {
-                        finish({ who: sh.who, skill: sh.skill, name: sh.name,
-                                 slf: sh.slf, to: sh.to, size: sh.amount,
-                                 crit: sh.crit, key: key }, delta);
-                        return;
-                    }
-                    // FX-less rise: regen, counted in combat only, as a self-heal
-                    if (!unit.add(OFF.Hero.isInCombat).readU8()) return;
-                    const me = heroIdent(unit);
-                    emitHeal({ who: me, skill: "Regen", name: "Regen", slf: 1,
-                               to: me.player }, delta, false);
-                } catch (e) {}
-            }
-        });
+        log("!! rpcDisplayHeal missing from the targets: no heals "
+            + "(re-run hltools/build_targets.py)");
     }
     log("meter hook active (local hero " + (localName ? "identified" : "pending")
         + ")");

@@ -833,6 +833,7 @@
  "Taille de l'interface": "Interface size",
  "Talents": "Talents",
  "Talents ({n} points)": "Talents ({n} points)",
+ "Talents : {name} ({n} points)": "Talents: {name} ({n} points)",
  "Talents et runes": "Talents and runes",
  "Talents indisponibles pour ce profil.": "Talents unavailable for this profile.",
  "Talents — {used} / {total} points": "Talents — {used} / {total} points",

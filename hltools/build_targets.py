@@ -26,7 +26,14 @@ TARGETS = (
     ("combat_targets", ("ent.Unit.onInflictDamage", "ent.Unit.playHitHealFX",
                         "ent.UnitAttributes.set_health",
                         # the heal's number, sent by the server
-                        "ent.Unit.rpcDisplayHeal__impl"), "combat target"),
+                        "ent.Unit.rpcDisplayHeal__impl",
+                        # a hit's number, sent by the server: since the patch
+                        # of 2026-12-03 onInflictDamage no longer runs on the
+                        # client
+                        "ent.Unit.rpcDisplayDamage__impl",
+                        # the hit as the client plays it (HitData: its skill),
+                        # being measured against rpcDisplayDamage
+                        "ent.Unit.clientReceiveHit"), "combat target"),
     # the boss bar's own refresh (twice a second): `this` holds the bars
     ("boss_targets", ("ui.hud.BossesInfo.fetchBosses",), "boss target"),
     # elites get a bar too: this tells a boss (Foe.shouldShowBossInfo throws

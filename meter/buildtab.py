@@ -9,7 +9,8 @@ import copy
 
 import builds as B
 from common import dec_sep, pct_sp, _n, _pretty_id, class_key, element_label
-from gamedata import (_fr_names, _skill_label, _unit_label, build_data, faction_label,
+from gamedata import (_fr_names, _skill_label, _unit_label, build_data, class_trees,
+                      faction_label,
                       gear_stats_data,
                       skill_tip,
                       infusion_data, item_icon, item_label, item_type_label,
@@ -112,6 +113,9 @@ class BuildTab:
                                                    p.get("delta")),
             "build_talents_reset": lambda: self._edit(
                 lambda b: b.update(talents={})),
+            # another of the class's trees shown: the points stay where
+            # they are, spread among the trees
+            "build_tree": lambda p: self._tree(p.get("index")),
             "build_sim": lambda p: self._sim(p.get("field"), p.get("value")),
             "build_rune": lambda p: self._rune(p.get("skill"), p.get("rune")),
             "build_skill": lambda p: self._skill(p.get("group"),
@@ -246,6 +250,14 @@ class BuildTab:
                            names=names) if len(gone) > 1 else
                         tr("{n} build supprimé : {names}.", n=len(gone),
                            names=names))
+
+    def _tree(self, index):
+        if not self.build or not isinstance(index, int):
+            return
+        if not 0 <= index < len(class_trees(self.build["cls"])):
+            return
+        if index != self.build.get("tree"):
+            self._edit(lambda b: b.update(tree=index))
 
     def _edit(self, change):
         if not self.build:
@@ -755,7 +767,7 @@ class BuildTab:
         talents = B.talent_view(b)
         tree = _talent_tree(b["cls"], {k: v["rank"] for k, v in
                                        talents.items() if not v.get("gift")},
-                            B.granted_talents(b))
+                            B.granted_talents(b), b.get("tree") or 0)
         if tree:
             def mark(c):
                 t = talents.get(c["id"]) or {}
@@ -784,6 +796,12 @@ class BuildTab:
                        "total": B.talent_points(b),
                        "from": d.get("talentsFrom") or 10},
             "tree": tree, "bar": bar, "passives": passives,
+            # the class's trees, to choose the build's
+            # and the points each holds (one pool spread among them)
+            "trees": [{"i": i, "t": _skill_label(t.get("root") or ""),
+                       "n": sum(int((b.get("talents") or {}).get(x["s"]) or 0)
+                                for x in t.get("talents") or ())}
+                      for i, t in enumerate(class_trees(b["cls"]))],
             "mechanic": self._mechanic(b),
             # the hero in 3D, wearing the build's armour
             "model": "hero:" + ".".join(

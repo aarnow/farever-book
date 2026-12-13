@@ -160,10 +160,21 @@ def _skill_label(sid):
 
 
 def talent_data():
-    """{"trees": {class: {root, talents: [{s, tier, branch, max}]}},
+    """{"trees": {class: [{root, talents: [{s, tier, branch, max}]}]},
     "runes": {rune: skill}} from analysis_out/talents.json
     (hltools/skills_data.py)."""
     return _table("talents.json")
+
+
+def class_trees(cls):
+    """A class's talent trees, in the game's order (two since the patch of
+    2026-12-03), [] for none. A file of the older shape (one tree per
+    class) reads as a list of one."""
+    t = (talent_data().get("trees") or {}).get(cls)
+    if isinstance(t, dict):
+        return [t]
+    return list(t or ())
+
 
 def luck_data():
     return _table("luck.json")
@@ -376,6 +387,25 @@ def build_data():
                     r["desc"] = r["desc_en"]
     return _localized("build_data.json", swap)
 
+def affinity_names():
+    """The game's affinities in data.cdb's order ("Raw", "Physical",
+    "Magic"...): a DamageInfo's affinityIndex is a position in it plus one
+    (0: none)."""
+    return list((_table("build_data.json").get("affinities") or {}).keys())
+
+
+def affinity_family(name):
+    """An affinity's family, as data.cdb's affinity sheet parents it: "Fire"
+    -> "Magic", "Earth" -> "Physical"; Raw, Physical and Magic are their
+    own. Unknown: the name as is."""
+    aff = _table("build_data.json").get("affinities") or {}
+    seen = set()
+    while aff.get(name) and name not in seen:
+        seen.add(name)
+        name = aff[name]
+    return name
+
+
 def world_map():
     """{"meta": tiles and transform, "points": [{c, id, x, y, zone,
     region}]} from analysis_out/map.json (hltools/map_data.py)."""
@@ -510,7 +540,11 @@ def build_script_source():
     data = json.loads((ANALYSIS / "resolver_data.json").read_text(encoding="utf-8"))
     off = (ANALYSIS / "meter_offsets.json").read_text(encoding="utf-8")
     js = (FRIDA_DIR / "meter_hook.js").read_text(encoding="utf-8")
-    return (f"const DATA = {json.dumps(data)};\nconst OFF = {off};\n" + js)
+    # the affinities in data.cdb's order: a DamageInfo's affinityIndex is a
+    # position in it plus one
+    aff = json.dumps(affinity_names())
+    return (f"const DATA = {json.dumps(data)};\nconst OFF = {off};\n"
+            f"const AFFINITIES = {aff};\n" + js)
 
 
 DATA_STAMP = ANALYSIS / ".data_stamp.json"
@@ -528,7 +562,7 @@ DATA_GENERATION = [0]
 
 # Bumped when the generators' output changes shape: data written by older
 # tools is regenerated once, though the game itself has not changed.
-DATA_FORMAT = 31
+DATA_FORMAT = 32
 
 
 def _hook_needs():
