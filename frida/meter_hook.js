@@ -2390,6 +2390,28 @@ function main() {
         }
     }, 5000);
 
+    // ---- the Spark Cube ----
+    // Its status (SparkSurge_Status, 20 s on the hero) stores a share of the
+    // hero's damage on each enemy (SparkSurge_Mark), all dealt as Raw damage
+    // when it ends. The client never plays that hit :
+    // a Raw number of the local hero's from a second before the status's end
+    // to 2 s after is the cube's. The status's end, on the server's clock,
+    // is kept after it is gone.
+    let surgeEnd = null, surgeLogged = false;
+    every(function () {
+        if (!localHero || localHero.isNull()) return;
+        const s = statusesOf(localHero, ["SparkSurge_Status"]);
+        if (s.length) {
+            const st = s[0];
+            surgeEnd = (st[3] != null && st[3] > st[1]) ? st[3] : st[1] + st[2];
+        }
+    }, 250);
+    function isSurgeBurst(dealer, ei) {
+        if (surgeEnd == null || affName(ei) !== "Raw" || !localHero
+                || !dealer.equals(localHero)) return false;
+        const now = serverNowOf(localHero.add(OFF.Hero.layer).readPointer());
+        return now != null && now >= surgeEnd - 1 && now <= surgeEnd + 2;
+    }
     const ddFi = DI ? DATA.combat_targets["ent.Unit.rpcDisplayDamage__impl"] : null;
     if (DI && ddFi != null) {
         // Since the patch of 2026-12-03 the client no longer runs
@@ -2409,9 +2431,19 @@ function main() {
                     // hit (an ent.Foe under the hero's blows)
                     const victim = tgt === "0" ? self : unitByUid(tgt);
                     if (!dealer) return;
+                    const ei = info.add(DI.affinityIndex).readS32();
+                    if (isSurgeBurst(dealer, ei)) {
+                        if (!surgeLogged) {
+                            surgeLogged = true;
+                            log("meter: Spark Cube burst recognised");
+                        }
+                        handleHit(dealer, info, victim,
+                                  { skill: "SparkSurge_Mark", name: "" });
+                        return;
+                    }
                     const key = readUid(self) + "|" + src;
-                    const played = takePlayed(
-                        key, info.add(DI.affinityIndex).readS32());
+                    const played = takePlayed(key, ei);
+
                     if (played) handleHit(dealer, info, victim, played);
                     else holdNumber(key, dealer, victim, readResult(info));
                 } catch (e) {}
