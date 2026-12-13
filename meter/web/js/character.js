@@ -135,9 +135,15 @@ function charOpen(o, main, box) {
   main.appendChild(tabs);
 
   if (CHAR_VIEW === 'talents') {
-    if (o.tree) {
-      main.appendChild(el('div', 'sub2', tr('Talents ({n} points)', { n: o.tree.spent })));
-      main.appendChild(talentTree(o.tree, o.ranked));
+    // every tree of the class (two since the patch of 2026-12-03), in
+    // the game's order
+    if (o.trees && o.trees.length) {
+      o.trees.forEach((t) => {
+        main.appendChild(el('div', 'sub2', t.title
+          ? tr('Talents : {name} ({n} points)', { name: t.title, n: t.spent })
+          : tr('Talents ({n} points)', { n: t.spent })));
+        main.appendChild(talentTree(t, o.ranked));
+      });
     } else {
       main.appendChild(el('p', 'note', tr('Talents indisponibles pour ce profil.')));
     }

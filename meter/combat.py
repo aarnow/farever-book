@@ -98,167 +98,11 @@ def journal_rows(entries, start):
         if kind == "heal":
             # what the bar moved, and how the counted size was had
             r["l"] = round(float(ev.get("landed") or 0.0), 1)
-            r["z"] = ev.get("sized") or ("regen" if not ev.get("est")
-                                         else "")
+            r["z"] = ev.get("sized") or ""
             if ev.get("self"):
                 r["self"] = 1
         rows.append(r)
     return rows
-
-
-class HealSizeEstimator:
-    """How big was that heal? The client is never told, so this estimates it.
-
-    Measured 2026-08-03: only `ent.Unit.playHitHealFX` runs client-side and
-    its amount reads 0; the only observable is the RISE in the target's
-    health (zero on a full target). A heal is sized from the game's own data
-    (size_from_spec) when possible, else as the HIGH-WATER MARK of what that
-    player's casts of that skill were seen to restore: capping only biases
-    observations down, and maxHealth reads 0 for heroes, so a mean would
-    under-rate healers of healthy parties. Cost: a skill once seen to crit is
-    credited its crit value. The window bounds it as gear and levels change.
-
-    Hook message thread only, so no lock.
-    """
-
-    WINDOW = 64          # observations kept per (player, skill)
-    UNDER_MIN_HP = 3     # a smaller shortfall than this is not reported
-
-    def __init__(self, specs=None):
-        self._obs: dict[tuple, deque] = defaultdict(
-            lambda: deque(maxlen=self.WINDOW))
-        # skill id -> {step index: [effect spec, ...]} from data.cdb
-        # (analysis_out/heal_specs.json); the only way to size a heal on a
-        # full-health target.
-        self._specs = specs or {}
-        self._computed = 0      # heals sized from the game's own numbers
-        self._guessed = 0       # ...and heals that fell back to observation
-        self._unsized = 0       # ...and heals nothing could size
-        # skill -> (landed/computed, landed, computed) for the worst case seen
-        self._audit: dict[str, tuple] = {}
-
-    def size_from_spec(self, ev):
-        """The heal's real size, computed the way the game computes it.
-
-        `dyn` heals read BaseSkill.dynVal1-3 (server-replicated); `scale`
-        heals are a ratio on a caster attribute. None when the skill isn't in
-        the table or an input is missing (a summon's attributes, a step index
-        that didn't match)."""
-        steps = self._specs.get(ev.get("skill"))
-        if not steps:
-            return None
-        specs = steps.get(str(ev.get("step")))
-        if specs is None:
-            # One heal step is the common case (39 of 44 skills). When there is
-            # exactly one, a step index that didn't line up doesn't matter.
-            if len(steps) != 1:
-                return None
-            specs = next(iter(steps.values()))
-        dyn, atb = ev.get("dyn") or [], ev.get("atb") or {}
-        total = 0.0
-        for spec in specs:
-            if spec.get("stack"):
-                return None      # times the status's stacks: never told
-            amount = 0.0
-            # A spec carrying both is a dyn with a floor: the dyn is the real
-            # value and the base is what it falls back to.
-            n = spec.get("dyn")
-            if n and len(dyn) >= n and dyn[n - 1]:
-                amount = float(dyn[n - 1])
-            elif spec.get("scale"):
-                for ratio, name in spec["scale"]:
-                    if name not in atb:
-                        return None      # MaxHealth/FoePower — not readable
-                    amount += float(ratio) * float(atb[name])
-            if not amount:
-                amount = float(spec.get("base") or 0.0)
-            # a heal over time: each tick a share of it (the game divides)
-            if spec.get("ticks"):
-                amount /= spec["ticks"]
-            total += amount
-        return total if total > 0 else None
-
-    def is_over_time(self, ev):
-        """The heal is a tick of a heal over time (heal_specs' "ticks")."""
-        steps = self._specs.get(ev.get("skill")) or {}
-        specs = steps.get(str(ev.get("step")))
-        if specs is None and len(steps) == 1:
-            specs = next(iter(steps.values()))
-        return any(s.get("ticks") for s in specs or ())
-
-    def stamp(self, ev: dict) -> None:
-        """Fold one heal event in and fill in its raw size.
-
-        `landed` (what the health bar moved) comes from the hook; `amount`
-        leaves as the estimated size of the heal, which consumers read."""
-        landed = float(ev.get("landed", ev.get("amount", 0.0)) or 0.0)
-        ev["landed"] = landed
-        # the game's own number (rpcDisplayHeal, what it shows over the
-        # target): the heal's size, overheal included
-        size = float(ev.get("size") or 0.0)
-        if size > 0:
-            ev["sized"] = "game"
-            ev["amount"] = max(landed, size)
-            self._computed += 1
-            return
-        if not ev.get("est"):
-            ev["amount"] = landed          # regen: observed AS the rise
-            return
-        obs = self._obs[(ev.get("player") or "?", ev.get("skill") or "?")]
-        if landed > 0:
-            obs.append(landed)
-        # The game's own numbers first; observation only for skills the table
-        # can't size.
-        spec = self.size_from_spec(ev)
-        if spec is not None:
-            self._computed += 1
-            ev["sized"] = "spec"
-        elif self.is_over_time(ev):
-            # a tick of a heal over time the formula can't size (a share of
-            # the max health, the stacks unknown): what it was seen to
-            # restore, never another tick's — a big heal landing with one
-            # would otherwise become every tick's size
-            spec = landed
-            self._guessed += 1
-            ev["sized"] = "tick"
-        else:
-            spec = max(obs) if obs else 0.0
-            if spec > 0:
-                self._guessed += 1
-                ev["sized"] = "seen"
-            else:
-                self._unsized += 1
-                ev["sized"] = "none"
-        # A size can never make a measured heal smaller than it actually was.
-        ev["amount"] = max(landed, spec)
-        # Audit: a landed heal is a lower bound on its size, so a computed size
-        # below it means the formula is wrong (above it is just overheal).
-        if ev.get("sized") == "spec" and landed > 0:
-            key = ev.get("skill") or "?"
-            worst = self._audit.get(key)
-            ratio = landed / spec if spec > 0 else 0.0
-            if worst is None or ratio > worst[0]:
-                self._audit[key] = (ratio, landed, spec)
-
-    def drain_report(self):
-        """A one-line summary for the log, or None when nothing has healed.
-        UNDER-COMPUTED entries flag heal formulas that need fixing."""
-        computed, guessed, unsized = (self._computed, self._guessed,
-                                      self._unsized)
-        if not (computed or guessed or unsized):
-            return None
-        # Both a ratio and a few HP: on an 8 HP heal, 2% is rounding.
-        under = sorted((k, v) for k, v in self._audit.items()
-                       if v[0] > 1.02 and v[1] - v[2] >= self.UNDER_MIN_HP)
-        self._computed = self._guessed = self._unsized = 0
-        self._audit = {}
-        line = (f"[meter] heal sizing: {computed} computed, "
-                f"{guessed} from observation, {unsized} unsized")
-        if under:
-            line += "   UNDER-COMPUTED: " + ", ".join(
-                f"{k} landed={v[1]:.0f} vs computed={v[2]:.0f}"
-                for k, v in under[:4])
-        return line
 
 
 @dataclass
@@ -270,7 +114,7 @@ class PlayerAgg:
     hits: int = 0
     crits: int = 0
     kills: int = 0
-    heal_total: float = 0.0     # raw healing (see HealSizeEstimator)
+    heal_total: float = 0.0     # healing, as the game's numbers give it
     heal_landed: float = 0.0    # ...of which actually restored health
     heal_self: float = 0.0      # ...and of which the healer was the target
     # the heals the game gave the size of (rpcDisplayHeal): their size, what

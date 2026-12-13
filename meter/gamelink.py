@@ -14,9 +14,40 @@ from common import (
 from i18n import tr
 from winsys import _process_age, _window_rect_of_pid
 from gamedata import (
-    DATA_CONSENT, _zone_label, build_script_source,
+    DATA_CONSENT, _fr_names, _zone_label, affinity_family, affinity_names,
+    build_script_source,
     locate_hlboot, regenerate_data)
 from combat import DungeonTracker, _stamp_report_classes
+
+
+def _fix_skill_name(p):
+    """The skill's name in the interface's language, from the names tables
+    (the hook reads it in the game's, which may differ; the tables also
+    resolve the game's templates, "::ref_name::": a status named after
+    another skill). The hook's name stays only for a skill the tables
+    lack, and never as a template."""
+    sid = p.get("skill")
+    nm = (_fr_names("skill").get(sid) or "") if sid else ""
+    if nm and "::" not in nm:
+        p["name"] = nm
+    elif "::" in (p.get("name") or ""):
+        p["name"] = ""
+
+
+def _fix_element(p):
+    """A hit's damage type: its affinity from its index (since the patch of
+    2026-12-03 the game sends an index into data.cdb's affinity sheet, not
+    the name), shown as its family only: Raw, Physical or Magic ("Fire" is
+    Magic's, as the sheet parents it)."""
+    i = p.pop("ei", None)
+    if isinstance(i, int) and (not p.get("element") or p["element"] == "?"):
+        # the sheet's position + 1, 0 for none (measured 2026-12-10: Physical
+        # skills send 2, Magic ones 3)
+        names = affinity_names()
+        if 1 <= i <= len(names):
+            p["element"] = names[i - 1]
+    if p.get("element") and p["element"] != "?":
+        p["element"] = affinity_family(p["element"])
 
 
 # Frida 17.19.0 crashes the process it detaches from (0xC0000005, even with
@@ -50,11 +81,10 @@ def _unload_hook(script):
         pass
 
 
-def _game_session(link, device, proc, session, ui_state, world, rift_rec,
-                  heal_sizer):
+def _game_session(link, device, proc, session, ui_state, world, rift_rec):
     """One connection to one running Farever (see GameSession)."""
     return GameSession(link, device, proc, session, ui_state, world,
-                       rift_rec, heal_sizer).run()
+                       rift_rec).run()
 
 
 def _app():
@@ -88,10 +118,10 @@ class GameSession:
         self.ui_state.set_dungeon(self.dungeon.run is not None, self.dungeon.run)
 
     def __init__(self, link, device, proc, session, ui_state, world,
-                 rift_rec, heal_sizer):
+                 rift_rec):
         self.link, self.device, self.pid = link, device, proc.pid
         self.session, self.ui_state, self.world = session, ui_state, world
-        self.rift_rec, self.heal_sizer = rift_rec, heal_sizer
+        self.rift_rec = rift_rec
         self.dungeon = DungeonTracker(world)
         self.hlboot = None
         self.fsession = None
@@ -115,7 +145,6 @@ class GameSession:
         # diagnostics (see their handlers)
         self.nullified = {}
         self.nullified_at = 0.0
-        self.heal_log_at = 0.0
         self.pet_seen = set()
         self.handlers = {
             "hit": self._on_hit, "heal": self._on_heal,
@@ -358,6 +387,8 @@ class GameSession:
                 getattr(app, self.TO_APP[k])(p)
 
     def _on_hit(self, p):
+        _fix_skill_name(p)
+        _fix_element(p)
         dropped = "blocker" in p and self._tally_nullified(p)
         if p.get("pet"):
             sig = (p["pet"], p.get("player") or "?")
@@ -391,6 +422,8 @@ class GameSession:
                   file=sys.stderr)
 
     def _on_taken(self, p):
+        _fix_skill_name(p)
+        _fix_element(p)
         # a mob's hit on a player: the journals' only (a dungeon boss's, a
         # parse's)
         self.session.record_taken(p)
@@ -398,6 +431,7 @@ class GameSession:
         self.dungeon.record("taken", p)
 
     def _on_status(self, p):
+        _fix_skill_name(p)
         self.session.record_taken(p, "status")
         self.rift_rec.record("status", p)
         self.dungeon.record("status", p)
@@ -422,17 +456,13 @@ class GameSession:
         return dropped
 
     def _on_heal(self, p):
-        # the hook reports what landed: size it once for every aggregator
-        self.heal_sizer.stamp(p)
+        _fix_skill_name(p)
+        # the number the server sent (what the game shows over the target),
+        # counted as given: nothing tells what of it was overheal
+        p["landed"] = float(p.get("amount") or 0.0)
         self.session.record_heal(p)
         self.rift_rec.record("heal", p)
         self.dungeon.record("heal", p)
-        now = time.monotonic()
-        if now - self.heal_log_at > self.REPORT_EVERY:
-            self.heal_log_at = now
-            line = self.heal_sizer.drain_report()
-            if line:
-                print(line, file=sys.stderr)
 
     def _on_combat(self, p):
         self.session.set_combat(p.get("state") or {})
@@ -647,8 +677,8 @@ class GameLink:
              ("zone", "Zone et serveur"))
     POLL_SECS = 2.0          # how often a closed game is looked for
 
-    def __init__(self, session, ui_state, world, rift_rec, heal_sizer):
-        self._args = (session, ui_state, world, rift_rec, heal_sizer)
+    def __init__(self, session, ui_state, world, rift_rec):
+        self._args = (session, ui_state, world, rift_rec)
         self._lock = threading.Lock()
         self._state, self._detail, self._pid = self.CLOSED, "", None
         self.last_error = ""         # Frida's text, for the problem report

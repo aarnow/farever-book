@@ -18,7 +18,7 @@ from gamedata import (
     gear_stats_data, item_art, item_rarity, item_type, item_type_label,
     luck_data, MODEL_FORMAT,
     rarity_label,
-    rift_rewards_data, skill_tip, talent_data, world_map)
+    rift_rewards_data, skill_tip, talent_data, world_map, class_trees)
 from gearstats import (
     ATB_PERCENT,
     EQUIP_SLOTS, HERO_SLOTS, SHEET_LEFT, SHEET_RIGHT, SLOT_ICON, _equip_by_slot,
@@ -793,7 +793,7 @@ def collection_view(owned, item_codex=None, hide_na=False):
 HUNT_TIERS = {"elite": "Élite / boss", "big": "Grand", "foe": ""}
 
 
-HUNT_REGIONS = ("Z1_Region", "Z2_Region", "Z3_Region", "rift")
+HUNT_REGIONS = ("Z1_Region", "Z2_Region", "Z3_Region", "Z4_Region", "rift")
 
 
 def bestiary_view(ranks, owned=None):
@@ -1080,14 +1080,18 @@ def _augment_view(aid, factor=1):
             "name": name, "fx": " · ".join(fx), "img": item_icon(aid)}
 
 
-def _talent_tree(cls, ranks, granted=()):
-    """A class's talent tree laid out as the game draws it: the root, then
-    per tier (1-4) the three branches, each talent with its points. A talent
-    the hero has without having put points in it is one its gear gives."""
-    tree = (talent_data().get("trees") or {}).get(cls)
-    if not tree:
+def _talent_tree(cls, ranks, granted=(), index=0):
+    """One of a class's talent trees (`index`: its place in the game's
+    order) laid out as the game draws it: the root, then per tier (1-4) the
+    three branches, each talent with its points. A talent the hero has
+    without having put points in it is one its gear gives. Its points:
+    those spent in it only."""
+    trees = class_trees(cls)
+    if not 0 <= index < len(trees):
         return None
+    tree = trees[index]
     granted = set(granted)
+    ids = {t["s"] for t in tree["talents"]}
     def cell(t):
         pts = int(ranks.get(t["s"]) or 0)
         gift = not pts and t["s"] in granted
@@ -1102,7 +1106,7 @@ def _talent_tree(cls, ranks, granted=()):
         tiers.append([[cell(t) for t in tree["talents"]
                        if t["tier"] == tier and t["branch"] == b]
                       for b in ("Left", "Center", "Right")])
-    spent = sum(int(v or 0) for v in ranks.values())
+    spent = sum(int(v or 0) for k, v in ranks.items() if k in ids)
     # points a tier needs in the lower tiers of its branch
     # (Talents_TierThresholds, implSetTalentRank)
     thresholds = build_data().get("tiers") or [0, 1, 2, 4, 8]
@@ -1110,7 +1114,15 @@ def _talent_tree(cls, ranks, granted=()):
     cost = [""] + [str(thresholds[k] - thresholds[1])
                    for k in range(2, min(5, len(thresholds)))]
     return {"root": cell(root) if root else None, "tiers": tiers,
-            "cost": cost, "spent": spent}
+            "cost": cost, "spent": spent, "index": index,
+            "title": _skill_label(tree.get("root")) if tree.get("root") else ""}
+
+
+def _talent_trees(cls, ranks, granted=()):
+    """Every talent tree of the class (two since the patch of 2026-12-03),
+    always in the game's order."""
+    return [t for t in (_talent_tree(cls, ranks, granted, i)
+                        for i in range(len(class_trees(cls)))) if t]
 
 
 def class_keys():
@@ -1285,7 +1297,7 @@ def character_view(roster, profiles, sel, waiting, live):
             "when": date_fr(time.localtime(prof.get("at") or 0)),
             "gear": gear, "other": other, "sheet": _sheet(prof, cells),
             "atbs": _hero_sheet(prof, gear),
-            "tree": _talent_tree(
+            "trees": _talent_trees(
                 prof.get("k"),
                 prof["talents"] if isinstance(prof.get("talents"), dict)
                 else {t: 1 for t in prof.get("talents") or ()},

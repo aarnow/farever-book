@@ -1,7 +1,8 @@
 """Talent trees and skill icons, for the Character tab.
 
-From data.cdb: each class unit's talentTrees (a root skill, then talents by
-tier 1-4 and branch Left/Center/Right, the Root being tier 0) and each talent
+From data.cdb: each class unit's talentTrees, all of them (a root skill,
+then talents by tier 1-4 and branch Left/Center/Right, the Root being tier
+0) and each talent
 skill's props.talent.maxPoints; and every skill's and every skill mastery
 ("rune") icon — gfx {file, size, x, y, width?, height?}: a tile of
 size*width x size*height at column x, row y of `file` in res.pak."""
@@ -28,6 +29,8 @@ def build(game_dir, img_dir=None):
     skills = {ln["id"]: ln for ln in sheets["skill"]["lines"]
               if isinstance(ln.get("id"), str)}
 
+    # class -> its trees, in data.cdb's order (two each since the patch of
+    # 2026-12-03)
     trees = {}
     for cls in CLASSES:
         for tree in (units.get(cls) or {}).get("talentTrees") or ():
@@ -40,7 +43,8 @@ def build(game_dir, img_dir=None):
                     "branch": BRANCHES[int(t.get("branch") or 0)],
                     "max": int((props.get("talent") or {}).get("maxPoints")
                                or 1)})
-            trees[cls] = {"root": tree.get("root"), "talents": talents}
+            trees.setdefault(cls, []).append(
+                {"root": tree.get("root"), "talents": talents})
 
     # rune (mastery) -> the skill it sits on, and every icon to extract
     runes, gfx = {}, {}

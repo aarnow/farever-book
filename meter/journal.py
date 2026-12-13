@@ -89,7 +89,8 @@ def prune_journals(folder, prefix, keep):
 KINDS = (("hit", "Dégâts infligés"), ("taken", "Dégâts reçus"),
          ("heal", "Soins"), ("status", "Contrôles"))
 
-# how a heal's counted size was had (combat.HealSizeEstimator.stamp)
+# how a heal's counted size was had, in the reports saved before the
+# heals were read from the game's numbers only (2026-12-10)
 SIZED = {"game": "valeur du jeu",
          "spec": "formule du jeu",
          "seen": "plus gros soin vu de ce sort",

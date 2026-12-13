@@ -1,5 +1,9 @@
 """
-hlbc_parser.py — self-contained HashLink bytecode reader (format v4/v5).
+hlbc_parser.py — self-contained HashLink bytecode reader (format v4 to v7).
+
+v7 (Farever's patch of 2026-12-03) adds a header (file size, build id), the
+names of enum constructors' parameters, and a name index after each
+function's ops.
 
 Parses hlboot.dat up through the natives section: string pool, type table
 (classes with fields, method prototypes and bindings), globals and natives.
@@ -185,6 +189,10 @@ class HLCode:
                 cn = self.strings[r.index()]
                 nparams = r.index()
                 params = [r.index() for _ in range(nparams)]
+                if self.version >= 7 and nparams:
+                    # v7: the parameters' names (string index + 1, 0 = none)
+                    for _ in range(nparams):
+                        r.index()
                 t.constructs.append((cn, params))
         elif kind >= HLAST:
             raise ValueError(f"invalid type kind {kind} at type {idx} pos {r.p}")
@@ -196,6 +204,19 @@ class HLCode:
             raise ValueError("not a HashLink bytecode file (missing HLB magic)")
         r.p = 3
         self.version = r.byte()
+        if self.version > 7:
+            raise ValueError(f"unsupported HashLink bytecode version {self.version} "
+                             "(this parser reads up to 7)")
+        self.file_size = None
+        self.build_id = b""
+        if self.version >= 7:
+            # v7: i32 file size, then a 16-byte build id (HL_HEADER_SIZE)
+            self.file_size = r.i32()
+            self.build_id = r.d[r.p:r.p + 16]
+            r.p += 16
+            if self.file_size != len(r.d):
+                raise ValueError(f"truncated bytecode: header says {self.file_size} "
+                                 f"bytes, file has {len(r.d)}")
         flags = r.index()
         self.has_debug = bool(flags & 1)
         nints = r.index()
@@ -279,6 +300,8 @@ class HLCode:
                     r.index(), r.index()
                     for _ in range(r.byte()):
                         r.index()
+            if self.version >= 7:
+                r.index()                           # v7: the function's name (lnames)
             if self.has_debug:
                 pos = 0
                 while pos < nops:
